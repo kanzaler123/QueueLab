@@ -6,6 +6,7 @@ import { JiraClient, JiraError, type JiraProject } from "../../packages/jira";
 import { Storage } from "../../apps/forge/src/storage";
 
 const storage = vi.hoisted(() => new Map<string, unknown>());
+const staleIndex = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("@forge/kvs", () => ({
   WhereConditions: { beginsWith: (prefix: string) => prefix },
   kvs: {
@@ -14,7 +15,9 @@ vi.mock("@forge/kvs", () => ({
       if (opts?.keyPolicy === "FAIL_IF_EXISTS" && storage.has(key)) throw new Error("Conflict");
       storage.set(key, structuredClone(value));
     },
-    query: () => ({ where: () => ({ limit: () => ({ getMany: async () => ({ results: [] }) }) }) }),
+    query: () => ({ where: (_field: string, prefix: string) => ({ limit: () => ({ getMany: async () => ({
+      results: [...storage].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value: staleIndex.get(key) ?? value })),
+    }) }) }) }),
   },
 }));
 
@@ -40,6 +43,7 @@ async function guided() {
 describe("Forge resolver with scripted Jira and in-memory KVS", () => {
   beforeEach(() => {
     storage.clear();
+    staleIndex.clear();
     vi.restoreAllMocks();
     vi.spyOn(JiraClient.prototype, "importProject").mockImplementation(async () => project());
     vi.spyOn(JiraClient.prototype, "issueTypes").mockResolvedValue([{ id: "6", name: "Incident" }]);
@@ -110,6 +114,23 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     expect(loaded.policy).not.toHaveProperty("body");
     expect(loaded.fixtures).toEqual([]);
     await expect(invoke("check", { policy: loaded.policy })).rejects.toThrow(/numeric issue IDs/);
+  });
+
+  it("returns deletion receipts on refresh only for the caller's displayed batches", async () => {
+    const store = new Storage("74", "owner");
+    const record = { runId: "run-active", index: 0, issueId: "501", status: "DELETED" as const,
+      projectId: "74", issueTypeId: "6", actorAccountId: "owner", priorityId: "7", labels: [], summary: "Test" };
+    await store.reserve(record);
+    await store.reserve({ ...record, index: 1, issueId: "502", status: "CREATED" });
+    await store.reserve({ ...record, runId: "run-old", issueId: "503" });
+    const key = [...storage.keys()].find(key => key.endsWith("run-active:0"))!;
+    staleIndex.set(key, { ...record, status: "CREATED" });
+    const input = { fixtureRuns: ["run-active"] };
+    expect((await invoke<Workspace>("load", {})).fixtures.map(f => f.issueId)).toEqual(["502"]);
+    expect((await invoke<Workspace>("load", input)).fixtures).toMatchObject([
+      { issueId: "501", status: "DELETED" }, { issueId: "502", status: "CREATED" },
+    ]);
+    expect((await invoke<Workspace>("load", input, "reader")).fixtures).toEqual([]);
   });
 
   it("rejects changes observed between the start and end of a read", async () => {

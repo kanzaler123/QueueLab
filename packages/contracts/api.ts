@@ -3,7 +3,7 @@ import type {
 } from "./index";
 
 export type Methods = {
-  load: (input: { issueTypeId?: string }) => Workspace;
+  load: (input: { issueTypeId?: string; fixtureRuns?: string[] }) => Workspace;
   save: (input: { policy: Policy }) => Policy;
   check: (input: { policy: Policy }) => CheckRun;
   compare: (input: { policy: Policy; queueId: string; jql: string }) => CandidateResult;

@@ -37,7 +37,7 @@ export const handler = makeResolver<Methods>({
       }
     }
     return { mode: "jira", policy, nativeQueues: project.queues, issueTypes, notices, canCreate,
-      canEdit: project.permissions.admin, fixtures: await store.fixtures() };
+      canEdit: project.permissions.admin, fixtures: await store.fixtures(new Set(payload.fixtureRuns)) };
   },
 
   async save({ context, payload: { policy } }) {

@@ -9,9 +9,9 @@ async function bridge() {
   return makeInvoke<Methods>();
 }
 
-export async function load(issueTypeId?: string) {
+export async function load(issueTypeId?: string, fixtureRuns?: string[]) {
   if (local) return (await import("./preview")).load();
-  return (await bridge())("load", { issueTypeId });
+  return (await bridge())("load", { issueTypeId, fixtureRuns });
 }
 
 export async function save(policy: Policy) {

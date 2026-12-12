@@ -80,13 +80,18 @@ export class Storage implements FixtureLedger {
     return new Map(values.flatMap((value, i) => value ? [[ids[i], value] as const] : []));
   }
 
-  async fixtures() {
+  async fixtures(knownRuns: Set<string>) {
     const records: FixtureRecord[] = [];
     let cursor: string | undefined;
     do {
       const query = kvs.query().where("key", WhereConditions.beginsWith(`fixture:${this.prefix}:`)).limit(100);
       const page = await (cursor ? query.cursor(cursor) : query).getMany<FixtureRecord>();
-      records.push(...page.results.map(r => r.value).filter(r => r.status !== "DELETED"));
+      const current = await Promise.all(page.results.map(({ key, value }) =>
+        value.status === "DELETED" ? value : kvs.get<FixtureRecord>(key)));
+      for (const item of current) {
+        if (!item) throw new Error("Could not verify a test issue record. Refresh the list and try again.");
+        if (item.status !== "DELETED" || knownRuns.has(item.runId)) records.push(item);
+      }
       cursor = page.nextCursor;
     } while (cursor);
     return records;

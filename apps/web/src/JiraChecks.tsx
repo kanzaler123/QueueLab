@@ -42,7 +42,13 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
     return items;
   };
   const refresh = async (receipts: Fixture[] = []) => {
-    const fresh = await client.load(domain.issueType.id);
+    const fresh = await client.load(domain.issueType.id, runIds);
+    const deleted = new Set(fresh.fixtures.filter(f => f.status === "DELETED").map(f => f.issueId));
+    if (issueIds.some(id => deleted.has(id))) {
+      setReport(undefined);
+      setCaseId("");
+      setIds(previous => previous.split(/[\s,]+/).filter(id => id && !deleted.has(id)).join(", "));
+    }
     return mergeRecords([...fresh.fixtures, ...receipts]);
   };
   function runOracle(exportResult = false) {
