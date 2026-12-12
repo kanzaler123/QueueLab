@@ -4,7 +4,7 @@ import type { Domain, Evaluation, Fields, Truth } from "../contracts";
 type Field = "labels" | "priorityId" | "projectId" | "issueTypeId";
 type Expression = {
   test: (fields: Fields) => Evaluation;
-  complement: string;
+  scopedComplement: string | boolean;
 };
 
 const aliases = new Map<string, Field>([
@@ -25,6 +25,13 @@ function resolve(field: Field, value: string, domain: Domain) {
   return matches.length === 1 ? matches[0].id : undefined;
 }
 
+export function joinConditions(terms: (string | boolean)[], and: boolean) {
+  if (terms.includes(!and)) return !and;
+  const conditions = [...new Set(terms.filter(term => typeof term === "string"))];
+  if (!conditions.length) return and;
+  return conditions.length === 1 ? conditions[0] : `(${conditions.join(and ? " AND " : " OR ")})`;
+}
+
 function combine(children: Expression[], and: boolean): Expression {
   return {
     test(fields) {
@@ -33,7 +40,7 @@ function combine(children: Expression[], and: boolean): Expression {
         : results.some(item => item.match === "unknown") ? "unknown" : and;
       return { match, reasons: results.filter(item => item.match === match).flatMap(item => item.reasons) };
     },
-    complement: `(${children.map(item => item.complement).join(and ? " OR " : " AND ")})`,
+    scopedComplement: joinConditions(children.map(item => item.scopedComplement), !and),
   };
 }
 
@@ -45,7 +52,7 @@ export function compile(jql: string, domain: Domain) {
 
   function unknown(reason: string): Expression {
     unsupported.push(reason);
-    return { test: () => ({ match: "unknown", reasons: [`Unknown · ${reason}`] }), complement: "" };
+    return { test: () => ({ match: "unknown", reasons: [`Unknown · ${reason}`] }), scopedComplement: "" };
   }
 
   function lower(clause: Clause): Expression {
@@ -78,6 +85,7 @@ export function compile(jql: string, domain: Domain) {
         if (entry.operandType !== "value" || !entry.value || /\\[^"'\\]/.test(entry.text)) {
           return unknown(`Expected literal values · ${source}`);
         }
+        if (key === "labels" && /\s/.test(entry.value)) return unknown(`A label cannot contain spaces · ${entry.text}`);
         const id = resolve(key, entry.value, domain);
         if (!id) return unknown(`Unresolved or ambiguous ${field.text} value · ${entry.text}`);
         if (key === "labels") labels.add(id);
@@ -99,7 +107,7 @@ export function compile(jql: string, domain: Domain) {
         const match: Truth = emptyTest ? empty !== negate : !empty && found !== negate;
         return { match, reasons: [`${match ? "Match" : "No match"} · ${source}`] };
       },
-      complement,
+      scopedComplement: key === "projectId" || key === "issueTypeId" ? emptyTest !== negate : complement,
     };
   }
 

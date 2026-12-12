@@ -3,7 +3,7 @@ import {
   type Analysis, type Comparison, type EngineOptions, type Fields, type Policy,
   type Violation, type Witness,
 } from "../contracts";
-import { compile } from "./jql";
+import { compile, joinConditions } from "./jql";
 
 function prepare(policy: Policy) {
   const { domain } = policy;
@@ -158,22 +158,37 @@ export function compare(policy: Policy, queueId: string, jql: string, options: E
     const b = candidate.test(fields).match;
     if (a !== "unknown" && b !== "unknown" && a !== b) outsideScope.push(fields);
   };
+  const projectId = policy.domain.project.id === "OTHER" ? "OTHER_1" : "OTHER";
+  const issueTypeId = policy.domain.issueType.id === "OTHER" ? "OTHER_1" : "OTHER";
+  let otherPriority = "OTHER";
+  while (policy.domain.priorities.some(p => p.id === otherPriority)) otherPriority += "_";
+  const additional: (string | null)[] = [otherPriority];
+  if (!policy.domain.includeEmptyPriority) additional.push(null);
   const [before, after] = scan([original, edited], options, (fields, [a, b]) => {
     if (a && b) {
       const was = a.matches[queueId].match;
       const now = b.matches[queueId].match;
-      if (was === false && now === true) added.push(fields);
-      if (was === true && now === false) removed.push(fields);
-      difference(b, a, newFailures);
-      difference(a, b, resolved);
+      if (was !== "unknown" && now !== "unknown" && was !== now) {
+        (now ? added : removed).push(fields);
+        difference(b, a, newFailures);
+        difference(a, b, resolved);
+      }
     } else {
       inspectOutside(fields);
     }
-    const projectId = fields.projectId === "OTHER" ? "OTHER_1" : "OTHER";
-    const issueTypeId = fields.issueTypeId === "OTHER" ? "OTHER_1" : "OTHER";
-    inspectOutside({ ...fields, projectId });
-    inspectOutside({ ...fields, issueTypeId });
-    inspectOutside({ ...fields, projectId, issueTypeId });
+    const probes = [fields];
+    if (fields.priorityId === policy.domain.priorities[0]?.id) {
+      for (const priorityId of additional) {
+        const probe = { ...fields, priorityId };
+        if (original.scope.test(probe).match === false) inspectOutside(probe);
+        probes.push(probe);
+      }
+    }
+    for (const probe of probes) {
+      inspectOutside({ ...probe, projectId });
+      inspectOutside({ ...probe, issueTypeId });
+      inspectOutside({ ...probe, projectId, issueTypeId });
+    }
   });
   const safe = before.model.complete && after.model.status === "PASS_MODEL" && !outsideScope.length;
   return { before, after, added, removed, outsideScope, newFailures, resolved, safe };
@@ -188,8 +203,8 @@ export function suggest(policy: Policy, queueId: string, witness: Witness): stri
   const violation = current.violations.find(item => item.queueIds.includes(queueId));
   if (!violation) return;
 
-  const project = JSON.stringify(domain.project.id);
-  const type = JSON.stringify(domain.issueType.id);
+  const project = /^\d+$/.test(domain.project.id) ? domain.project.id : JSON.stringify(domain.project.id);
+  const type = /^\d+$/.test(domain.issueType.id) ? domain.issueType.id : JSON.stringify(domain.issueType.id);
   const suffix = queue.order ? ` ${queue.order}` : "";
   const target = plan.targets.find(t => t.queueId === queueId && t.test(witness.fields).match === true &&
     current.matches[queueId].match === !t.expected);
@@ -199,22 +214,25 @@ export function suggest(policy: Policy, queueId: string, witness: Witness): stri
     const block = new Set(policy.exclusive.filter(group => group.includes(queueId)).flat());
     if (violation.kind !== "target") violation.queueIds.forEach(id => block.add(id));
     block.delete(queueId);
-    const branch = new Set([
-      `project = ${project}`, `issuetype = ${type}`, `(${plan.scope.where})`,
-      ...plan.queues.filter(q => block.has(q.id)).map(q => q.complement),
-      ...plan.targets.filter(t => t.queueId === queueId && !t.expected).map(t => t.complement),
-    ]);
-    if (violation.kind === "target" && target) branch.add(`(${target.where})`);
-    body = `(${queue.where}) OR (${[...branch].join(" AND ")})`;
+    const branch = joinConditions([
+      `project = ${project}`, `issuetype = ${type}`,
+      plan.scope.scopedComplement === false || `(${plan.scope.where})`,
+      ...plan.queues.filter(q => block.has(q.id)).map(q => q.scopedComplement),
+      ...plan.targets.filter(t => t.queueId === queueId && !t.expected).map(t => t.scopedComplement),
+      violation.kind === "target" && target ? `(${target.where})` : true,
+    ], true);
+    if (typeof branch !== "string") return;
+    body = `(${queue.where}) OR ${branch}`;
   } else {
     const other = plan.queues.find(q => q.id !== queueId && violation.queueIds.includes(q.id));
-    const keep = other?.complement ?? target?.complement;
-    if (!keep) return;
-    const branch = [
-      `project != ${project}`, `issuetype != ${type}`, plan.scope.complement, keep,
+    const keep = other?.scopedComplement ?? target?.scopedComplement;
+    if (keep === undefined) return;
+    const branch = joinConditions([
+      `project != ${project}`, `issuetype != ${type}`, plan.scope.scopedComplement, keep,
       ...plan.targets.filter(t => t.queueId === queueId && t.expected).map(t => `(${t.where})`),
-    ];
-    body = `(${queue.where}) AND (${branch.join(" OR ")})`;
+    ], false);
+    if (typeof branch !== "string") return;
+    body = `(${queue.where}) AND ${branch}`;
   }
   const jql = body + suffix;
   if (compile(jql, domain).test(witness.fields).match !== add) return;

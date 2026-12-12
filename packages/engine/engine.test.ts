@@ -48,6 +48,7 @@ describe("JQL membership", () => {
     ["labels IN (alpha, currentUser())", "unknown"],
     ["NOT (labels = alpha)", "unknown"],
     ["labels = EMPTY", "unknown"],
+    ['labels = "not valid"', "unknown"],
     ["labels IS NULL", "unknown"],
     ["labels WAS alpha", "unknown"],
     ["labels = alpha ORDER BY", "unknown"],
@@ -187,6 +188,23 @@ describe("candidate comparison", () => {
     expect(inProject.safe).toBe(false);
   });
 
+  it("rejects leaking to projects with additional priorities or an empty priority", () => {
+    const p = policy("priority = 7", "priority != 7");
+    for (const branch of ["priority NOT IN (7, 8)", "priority IS EMPTY"]) {
+      const diff = compare(p, "a", `priority = 7 OR (${branch})`);
+      expect(diff.outsideScope.length).toBeGreaterThan(0);
+      expect(diff.safe).toBe(false);
+    }
+  });
+
+  it("never counts an unknown membership as a resolved or newly introduced failure", () => {
+    const p = policy("priority = 7", "priority = 7");
+    const uncertain = "assignee = currentUser()";
+    expect(compare(p, "a", uncertain).resolved).toHaveLength(0);
+    p.queues[0].jql = uncertain;
+    expect(compare(p, "a", "priority = 7").newFailures).toHaveLength(0);
+  });
+
   it("reports newly broken and resolved assertions even when both versions fail on the same state", () => {
     const p = policy("priority = 7", "priority = 7", {
       targets: [{ queueId: "b", when: "priority = 8", expected: false }],
@@ -213,6 +231,18 @@ describe("candidate comparison", () => {
     expect(suggest(p, "b", first)).toBeUndefined();
   });
 
+  it("adds only the unassigned branch across three business queues and retains the project boundary", () => {
+    const scope = "project = 101 AND issuetype = 24";
+    const p = policy(`${scope} AND labels = a`, `${scope} AND labels = b`, { scope });
+    p.queues.push({ id: "c", name: "C", role: "business", kind: "draft", jql: `${scope} AND labels = c` });
+    const initial = check(p);
+    const jql = suggest(p, "c", initial.witnesses[0])!;
+    expect(jql).not.toMatch(/project IS EMPTY|issuetype IS EMPTY/);
+    const diff = compare(p, "c", jql);
+    expect(diff.safe).toBe(true);
+    expect(diff.added).toEqual(initial.witnesses.map(w => w.fields));
+  });
+
   it("fills fallback and positive targets, removes negative targets, and declines incomplete evidence", () => {
     const p = policy("priority = 7", "priority != 7");
     p.queues.push({ id: "f", name: "Fallback", kind: "draft", role: "fallback", jql: "priority = 7" });
@@ -237,6 +267,11 @@ describe("candidate comparison", () => {
     const original = check(p);
     for (const state of original.states) {
       expect(state.matches.a).toEqual(evaluate(jql, state.fields, domain));
+      const concrete = {
+        ...state.fields, otherLabel: false,
+        labels: [...state.fields.labels!, ...(state.fields.otherLabel ? ["extra", "未引用"] : [])],
+      };
+      expect(evaluate(jql, concrete, domain)).toEqual(state.matches.a);
       expect(state.violations.length > 0).toBe(state.matches.a.match === false);
     }
     const candidate = suggest(p, "b", original.witnesses[0])!;
