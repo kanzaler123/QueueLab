@@ -2,6 +2,16 @@
 
 **Development draft.** A production Sharing link and independent installation evidence are pending. The instructions below distinguish the runnable local model from the Cloud acceptance procedure.
 
+## Independent site installation
+
+This is the planned release test. It requires an administrator who is not a QueueLab contributor and a separate JSM Cloud test site.
+
+1. The app owner must first deploy the reviewed production build and enable [Sharing for external sites](https://developer.atlassian.com/platform/forge/distribute-your-apps/#start-sharing-your-app). Select Jira as the installation product. Keep the app unlicensed and outside Marketplace listing while using this installation route.
+2. The independent site administrator opens the resulting installation link, selects the intended test site and Jira, reviews the requested permissions and installs. The app needs read access to service desks and Jira work, write access for explicitly confirmed test issue operations, and app storage. No CLI, model key, external service or MCP setup is needed on that site.
+3. Use a licensed agent with Browse Projects and Administer Projects on a dedicated service project. Create Issues is needed for create metadata. Delete Issues is also needed for managed test creation and cleanup. Review project notifications and automation before authorizing any test issue.
+4. Open **Queues → Apps → QueueLab**. Confirm the displayed project, type and priorities come from this site. A fresh installation has no shared policy or test records. Follow [Jira acceptance](#jira-acceptance-run), including a custom edit, then [clean up](#recover-and-clean-up). Retain a private record of the installed version, model counts, real discrepancies, remaining test issues and any permission failures.
+5. If uninstalling, the site administrator should select this installation in **Atlassian Administration → Apps → Sites → the test site → Connected apps** after cleanup. Verify the installation is gone. Keep the production link available during judging.
+
 ## Try the model locally
 
 From the repository root with Node.js 24 and npm, run:
@@ -55,6 +65,8 @@ Open **Queues → Apps → QueueLab**. Use a licensed JSM agent account. If Jira
 6. Add real regression expectations for one affected issue and one issue exercising each target. In the guided example, use the first priority with empty labels and the same priority with VIP. Require the first to enter General support after the change, the second to enter Priority support and stay out of General support. Review the original failure, then compare the suggested General support rule again.
 7. For a native queue, copy the reviewed candidate, manually save it in Jira and choose **Reload & recheck**. Compare the exact returned JQL and the results. Keep the old rule for a manual rollback. Draft edits never write native rules.
 
+For an independent ownership check, start with the original guided drafts. In **Policy**, replace the VIP label in Priority support with `partner`. Choose **Add draft** and set the new business queue to the same project, type and first priority condition as Priority support, without its label condition. Leave the VIP expectations intact. Choose **Check without saving**. A VIP request with no partner label must reach the new queue and still fail the Priority support expectation. Review before discarding the edit.
+
 ## Optional MCP check
 
 The workbench needs no assistant or MCP client. These steps describe a pending integration test. The development installation has external access disabled.
@@ -68,6 +80,6 @@ The workbench needs no assistant or MCP client. These steps describe a pending i
 
 ## Recover and clean up
 
-Before deleting test issues, remove any corresponding saved regression expectations or replace them with lasting samples. In **Jira checks**, use **Export cleanup list**. A RESERVED row means creation was interrupted. Find the exact unique title in the test project, enter its numeric ID in **Recover ID** and let the app verify identity. If no matching issue can be confirmed, retain the record for manual investigation. Avoid repeating the batch blindly.
+Before deleting test issues, remove any corresponding saved regression expectations or replace them with lasting samples. In **Jira checks**, choose **Refresh** to pick up cleanup from other tabs, then **Export cleanup list**. A RESERVED row can indicate an interrupted creation. Find the exact unique title in the test project, enter its numeric ID in **Recover ID** and choose **Verify & recover**. If no matching issue can be confirmed, retain the record for manual investigation. Avoid repeating the batch blindly.
 
 Choose **Review cleanup** for one registered batch. Verify the displayed IDs and confirm only those issues. Deleted issues cannot be recovered by this app. Recheck failed rows before uninstalling. If permissions or identity have changed, stop and resolve the mismatch with the site administrator. Never use a broad JQL delete. Remove a development installation with `forge uninstall` and select the same site and environment. Independent judge installation and removal remain unverified.
