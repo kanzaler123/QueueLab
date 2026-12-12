@@ -1,0 +1,236 @@
+import { useState } from "react";
+import {
+  ArrowRight, BookmarkPlus, Check, CheckCircle2, ChevronLeft, ChevronRight, CircleHelp,
+  CircleX, FlaskConical, GitCompareArrows, Grid2x2, Minus, ShieldAlert, X,
+} from "lucide-react";
+import type { CheckRun, Domain, Policy, Witness } from "../../../packages/contracts";
+import { Badge, JiraBadge, Notice, labelName, priorityName } from "./ui";
+
+type Props = {
+  policy: Policy;
+  run: CheckRun;
+  synthetic: boolean;
+  compare: (item: Witness) => void;
+  verify: (item: Witness) => void;
+  remember: (item: Witness) => void;
+};
+
+function verdict(item: Witness, complete: boolean) {
+  const first = item.violations[0];
+  if (first) return {
+    tone: "danger",
+    icon: X,
+    label: { coverage: "Gap", overlap: "Overlap", fallback: "No fallback", target: "Wrong queue" }[first.kind],
+  };
+  if (!complete || Object.values(item.matches).some(result => result.match === "unknown"))
+    return { tone: "warning", icon: CircleHelp, label: "Unknown" };
+  return { tone: "success", icon: Check, label: "Pass" };
+}
+
+function Summary({ run, synthetic }: Pick<Props, "run" | "synthetic">) {
+  const { model, history, witnesses, states } = run;
+  const failing = witnesses.length;
+  const complete = model.complete && model.status !== "UNKNOWN" && run.validity === "CURRENT";
+  const historyComplete = history.status === "COMPLETE_FOR_SCOPE" && run.validity === "CURRENT";
+  const onlyCoverage = failing > 0 && witnesses.every(w => w.violations.every(v => v.kind === "coverage"));
+  const disagreement = run.jiraStatus === "JIRA_DISAGREES";
+  const partial = !historyComplete || run.jiraStatus === "PENDING_INDEX";
+  const TitleIcon = disagreement || failing ? ShieldAlert : !complete || partial ? CircleHelp : CheckCircle2;
+  const title = disagreement ? "Model and Jira results differ" : !complete ? "Model check incomplete"
+    : !failing ? partial ? "Regression check incomplete" : "Model checks passed"
+    : `${failing} ${failing === 1 ? "case" : "cases"} ${onlyCoverage
+      ? failing === 1 ? "misses all business queues" : "miss all business queues"
+      : failing === 1 ? "violates the policy" : "violate the policy"}`;
+  const sampleState = !historyComplete ? "Incomplete" : history.expectationFailures.length ? "Failed"
+    : history.observedIssueCount ? "Passed" : "No samples";
+
+  return (
+    <section className="panel overview">
+      <div className="row">
+        <span className={`status-icon ${disagreement || failing ? "danger" : !complete || partial ? "warning" : "success"}`}><TitleIcon size={23} /></span>
+        <div>
+          <h2>{title}</h2>
+          <p className="muted">{complete ? `${states.length - failing} of ${states.length} in-scope cases passed the model check.`
+            : `${model.exploredStates} states checked so far. ${failing} known failures.`}</p>
+        </div>
+      </div>
+      <div className="summary-detail">
+        <span className="muted">{synthetic ? "Synthetic samples" : "Visible regressions"}</span>
+        <div className="row"><strong>{history.observedIssueCount}</strong>
+          <Badge tone={!historyComplete || !history.observedIssueCount ? "neutral" : history.expectationFailures.length ? "danger" : "success"}>
+            {sampleState}
+          </Badge>
+        </div>
+      </div>
+      <div className="summary-detail">
+        <span className="muted">Jira regressions</span>
+        <div><JiraBadge status={run.jiraStatus} /></div>
+      </div>
+    </section>
+  );
+}
+
+function Matrix({ run, domain, selected, select }: {
+  run: CheckRun;
+  domain: Domain;
+  selected: Witness;
+  select: (item: Witness) => void;
+}) {
+  const [failOnly, setFailOnly] = useState(false);
+  const groups = new Map<string, Map<string | null | undefined, Witness>>();
+  const columns = new Set<string | null | undefined>();
+  for (const state of run.states) {
+    if (failOnly && !state.violations.length) continue;
+    const key = JSON.stringify([state.fields.labels, !!state.fields.otherLabel]);
+    if (!groups.has(key)) groups.set(key, new Map());
+    groups.get(key)!.set(state.fields.priorityId, state);
+    columns.add(state.fields.priorityId);
+  }
+  const rows = Array.from(groups.values());
+  const index = rows.findIndex(row => row.get(selected.fields.priorityId) === selected);
+  const page = Math.max(0, Math.floor(index / 8));
+  const complete = run.model.complete && run.model.status !== "UNKNOWN" && run.validity === "CURRENT";
+  const changePage = (number: number) => select([...rows[number * 8].values()][0]);
+
+  return (
+    <section className="panel stack matrix-panel">
+      <div className="row between wrap">
+        <h2 className="row"><Grid2x2 />Boundary cases</h2>
+        <div className="segmented" role="group" aria-label="Filter cases">
+          <button onClick={() => setFailOnly(false)} aria-pressed={!failOnly}>All {run.states.length}</button>
+          <button disabled={!run.witnesses.length} aria-pressed={failOnly} onClick={() => {
+            if (!selected.violations.length) select(run.states.find(w => w.violations.length)!);
+            setFailOnly(true);
+          }}>Failed {run.witnesses.length}</button>
+        </div>
+      </div>
+      <div className="scroll">
+        <table className="matrix" aria-label="Model cases by labels and priority">
+          <thead>
+            <tr>
+              <th scope="col" className="axis">Labels <ArrowRight size={14} /> Priority</th>
+              {[...columns].map(id => <th scope="col" key={String(id)}>{priorityName(domain, id)}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.slice(page * 8, page * 8 + 8).map((row, i) => {
+              const fields = [...row.values()][0].fields;
+              return <tr key={i}>
+                <th scope="row">
+                  <div className="labels">
+                    {fields.labels?.map(label => <span className="label-tag" key={label}>{label}</span>)}
+                    {fields.otherLabel && <span className="label-tag other">OTHER</span>}
+                    {!fields.labels?.length && !fields.otherLabel && <span className="muted">{labelName(fields)}</span>}
+                  </div>
+                </th>
+                {[...columns].map(id => {
+                  const item = row.get(id);
+                  if (!item) return <td key={String(id)}><Minus size={14} aria-label="Not displayed" /></td>;
+                  const { tone, icon: Icon, label } = verdict(item, complete);
+                  return <td key={String(id)}>
+                    <button className={`cell ${tone}`} aria-pressed={selected === item} onClick={() => select(item)}
+                      aria-label={`${priorityName(domain, id)} priority, ${labelName(fields)} labels, ${label}`}>
+                      <Icon size={16} />{label}
+                    </button>
+                  </td>;
+                })}
+              </tr>;
+            })}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > 8 && <div className="row end">
+        <button className="icon" aria-label="Previous rows" disabled={!page} onClick={() => changePage(page - 1)}><ChevronLeft /></button>
+        {page + 1} / {Math.ceil(rows.length / 8)}
+        <button className="icon" aria-label="Next rows" disabled={(page + 1) * 8 >= rows.length}
+          onClick={() => changePage(page + 1)}><ChevronRight /></button>
+      </div>}
+      <p className="muted matrix-note">Each cell is a generated case. <strong>OTHER</strong> represents one or more labels outside the rules.</p>
+    </section>
+  );
+}
+
+function CaseDetail({ selected, policy, synthetic, compare, verify, remember }: Omit<Props, "run"> & { selected: Witness }) {
+  return (
+    <section className="panel stack case-detail">
+      <div className="row between wrap">
+        <h2>Case details</h2>
+        <JiraBadge status={selected.jiraStatus} />
+      </div>
+      <div className="row case-fields">
+        <div><span className="muted">Priority</span><strong>{priorityName(policy.domain, selected.fields.priorityId)}</strong></div>
+        <div><span className="muted">Labels</span><strong>{labelName(selected.fields)}</strong></div>
+      </div>
+      {selected.fixtureId && <p>Test issue ID · {selected.fixtureId}</p>}
+      {(selected.violations.length > 0 || selected.fallbackOnly) &&
+        <Notice tone={selected.violations.length ? "danger" : "info"}>
+          {selected.fallbackOnly && <><strong>Fallback only</strong><p>No business queue matches this request.</p></>}
+          {selected.violations.filter(v => !selected.fallbackOnly || v.kind !== "coverage")
+            .map((v, i) => <p key={i}>{v.message}</p>)}
+        </Notice>}
+      <div>
+        <h3>Queue membership</h3>
+        {policy.queues.map(queue => {
+          const evaluation = selected.matches[queue.id];
+          const match = evaluation?.match ?? "unknown";
+          const Icon = match === true ? CheckCircle2 : match === false ? CircleX : CircleHelp;
+          return <details key={queue.id} className="trace">
+            <summary>
+              <span className="row">
+                <Icon size={17} className={match === true ? "good" : match === false ? "muted" : "uncertain"} />
+                <strong className="grow">{queue.name}</strong>
+                {policy.queues.some(q => q.kind !== queue.kind) && <Badge>{queue.kind === "draft" ? "Draft" : "Jira"}</Badge>}
+                {queue.role !== "business" && <Badge>{queue.role}</Badge>}
+                <ChevronRight size={15} />
+              </span>
+              <span className="trace-reason">{evaluation?.reasons[0] ??
+                (match === true ? "Matched" : match === false ? "No match" : "Unknown")}</span>
+            </summary>
+            <code>{queue.jql || "JQL unavailable"}</code>
+            {evaluation?.reasons.slice(1).map((reason, i) => <p key={i}>{reason}</p>)}
+          </details>;
+        })}
+      </div>
+      <div className="row wrap actions">
+        <button className="primary" onClick={() => compare(selected)}><GitCompareArrows />Compare change</button>
+        {!synthetic && <button onClick={() => verify(selected)}><FlaskConical />Verify in Jira</button>}
+        <button className="subtle" onClick={() => remember(selected)}><BookmarkPlus />Add expectation</button>
+      </div>
+    </section>
+  );
+}
+
+export function Workbench(props: Props) {
+  const { run, policy } = props;
+  const { states, model, history } = run;
+  const [selected, select] = useState(() => states.find(item => item.fixtureId) ?? states.find(item => item.violations.length) ?? states[0]);
+  return (
+    <div className="stack">
+      <Summary {...props} />
+      {run.validity === "STALE" && <Notice tone="warning">This result is stale. Reload the project before comparing changes.</Notice>}
+      {run.jiraStatus === "JIRA_DISAGREES" && <Notice tone="danger">Jira returned different membership results from the model. Review the regression issues.</Notice>}
+      {run.jiraStatus === "PENDING_INDEX" && <Notice tone="warning">Jira is still indexing the issues. Check again when results stabilize.</Notice>}
+      {(model.unsupported.length > 0 || (!props.synthetic && run.diagnostics.length > 0)) && <Notice tone="warning">
+        {[...model.unsupported, ...(props.synthetic ? [] : run.diagnostics)].map((message, index) => <p key={index}>{message}</p>)}
+      </Notice>}
+      {history.expectationFailures.map((message, index) => <Notice key={index} tone="danger">{message}</Notice>)}
+      {selected ? <div className="workbench">
+        <Matrix run={run} domain={policy.domain} selected={selected} select={select} />
+        <CaseDetail {...props} selected={selected} />
+      </div> : <Notice tone="warning">No model cases are available. Review the scope, field values and supported conditions.</Notice>}
+      <details className="panel evidence">
+        <summary>Check evidence & scope</summary>
+        <dl>
+          <dt>Scope</dt><dd><code>{policy.scope}</code></dd>
+          <dt>Model</dt><dd>{model.status} · {model.exploredStates} of {model.totalStates} states explored · Engine {run.engineVersion}</dd>
+          <dt>Assumptions</dt><dd>{model.assumptions.join(" ") || "None recorded"}</dd>
+          {run.diagnostics.length > 0 && <><dt>Diagnostics</dt><dd>{run.diagnostics.join(" ")}</dd></>}
+          <dt>Visible history</dt><dd>{history.status} · {history.observedIssueCount} issues</dd>
+          <dt>Observation window</dt><dd>{run.observedFrom} – {run.observedUntil}</dd>
+          <dt>Queue fingerprint</dt><dd>{run.sourceFingerprint}</dd>
+          <dt>Domain fingerprint</dt><dd>{run.domainFingerprint}</dd>
+        </dl>
+      </details>
+    </div>
+  );
+}

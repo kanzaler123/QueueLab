@@ -1,0 +1,83 @@
+import type { Domain, EngineOptions, Fields, JiraStatus } from "../../../packages/contracts";
+import { useEffect, useRef, type ReactNode } from "react";
+import { AlertTriangle, CheckCircle2, CircleX, Info, X } from "lucide-react";
+
+type Tone = "success" | "danger" | "warning" | "info" | "neutral";
+
+export function Badge({ tone = "neutral", children }: { tone?: Tone; children: ReactNode }) {
+  return <span className={`badge ${tone}`}>{children}</span>;
+}
+
+export function Notice({ tone, children }: { tone: Exclude<Tone, "neutral">; children: ReactNode }) {
+  const Icon = { success: CheckCircle2, danger: CircleX, warning: AlertTriangle, info: Info }[tone];
+  return (
+    <div className={`notice ${tone}`} role={tone === "danger" ? "alert" : "status"}>
+      <Icon size={18} />
+      <div>{children}</div>
+    </div>
+  );
+}
+
+export function Dialog({ title, children, close }: {
+  title: string;
+  children: ReactNode;
+  close: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  return (
+    <dialog ref={ref} onCancel={close} aria-labelledby="dialog-title">
+      <div className="row between">
+        <h2 id="dialog-title">{title}</h2>
+        <button className="icon" onClick={close} aria-label="Close"><X size={20} /></button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+
+export function count(n: number, singular: string, plural = singular + "s") {
+  return `${n} ${n === 1 ? singular : plural}`;
+}
+
+export function priorityName(domain: Domain, priority?: string | null) {
+  if (priority === undefined) return "Unknown";
+  if (priority === null) return "Empty";
+  if (priority === "OTHER") return "Other";
+  return domain.priorities.find(p => p.id === priority)?.name ?? `ID ${priority}`;
+}
+
+export function labelName(fields: Fields) {
+  if (!fields.labels) return "Unknown";
+  const labels = fields.otherLabel ? [...fields.labels, "OTHER"] : fields.labels;
+  return labels.join(" + ") || "Empty";
+}
+
+export function JiraBadge({ status }: { status: JiraStatus }) {
+  switch (status) {
+    case "JIRA_CONFIRMED": return <Badge tone="success">Jira confirmed</Badge>;
+    case "JIRA_DISAGREES": return <Badge tone="danger">Jira disagrees</Badge>;
+    case "PENDING_INDEX": return <Badge tone="warning">Index pending</Badge>;
+    case "NOT_CHECKED": return <Badge tone="warning">Jira unverified</Badge>;
+  }
+}
+
+export function download(name: string, data: unknown) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = name + ".json";
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+export type StartTask = (
+  title: string,
+  task: (options: Required<Pick<EngineOptions, "signal" | "onProgress">>) => Promise<void>,
+  mode?: "write" | "batch",
+) => void;
