@@ -1,0 +1,94 @@
+import { kvs, WhereConditions } from "@forge/kvs";
+import { fingerprint, type FixturePlan, type Policy } from "../../../packages/contracts";
+import type { FixtureLedger, FixtureRecord } from "../../../packages/jira";
+
+async function insert(key: string, value: Policy | FixtureRecord) {
+  try {
+    await kvs.set(key, value, { keyPolicy: "FAIL_IF_EXISTS" });
+    return true;
+  } catch (error) {
+    if (await kvs.get(key)) return false;
+    throw error;
+  }
+}
+
+export class Storage implements FixtureLedger {
+  private readonly prefix: string;
+
+  constructor(projectId: string, actor: string) {
+    this.prefix = `${projectId}:${fingerprint(actor)}`;
+  }
+
+  async latest(id: string) {
+    const key = `policy:${id}`;
+    let revision = (await kvs.get<number>(key)) ?? 0;
+    let policy = revision ? await kvs.get<Policy>(`${key}:${revision}`) : undefined;
+    if (revision && !policy) throw new Error("Could not read the saved revision.");
+    // A writer may have been interrupted between inserting the revision and advancing the hint.
+    for (;;) {
+      const next = await kvs.get<Policy>(`${key}:${revision + 1}`);
+      if (!next) return policy;
+      policy = next;
+      revision++;
+    }
+  }
+
+  async save(policy: Policy) {
+    const key = `policy:${policy.id}`;
+    if (!await insert(`${key}:${policy.revision}`, policy)) {
+      throw new Error("Revision conflict. Reload the policy before saving.");
+    }
+    await kvs.set(key, policy.revision);
+  }
+
+  async preview(plan: FixturePlan) {
+    await kvs.set(`plan:${this.prefix}:${plan.runId}`, { hash: fingerprint(plan), expires: Date.now() + 3_600_000 },
+      { keyPolicy: "FAIL_IF_EXISTS", ttl: { value: 1, unit: "HOURS" } });
+  }
+
+  async verify(plan: FixturePlan) {
+    const key = `plan:${this.prefix}:${plan.runId}`;
+    const saved = await kvs.get<{ hash: string; expires: number }>(key);
+    if (!saved || saved.expires <= Date.now() || saved.hash !== fingerprint(plan)) {
+      throw new Error("Preview expired or changed. Preview these cases again.");
+    }
+  }
+
+  private key(runId: string, index: number) {
+    return `fixture:${this.prefix}:${runId}:${index}`;
+  }
+
+  get(runId: string, index: number) {
+    return kvs.get<FixtureRecord>(this.key(runId, index));
+  }
+
+  reserve(record: FixtureRecord) {
+    return insert(this.key(record.runId, record.index), record);
+  }
+
+  async put(record: FixtureRecord) {
+    if (!record.issueId) throw new Error("Missing Jira issue ID.");
+    await kvs.transact()
+      .set(this.key(record.runId, record.index), record)
+      .set(`issue:${this.prefix}:${record.issueId}`, { priorityId: record.priorityId, labels: record.labels })
+      .execute();
+  }
+
+  async expected(ids: string[]) {
+    const values = await Promise.all(ids.map(id =>
+      kvs.get<Pick<FixtureRecord, "labels" | "priorityId">>(`issue:${this.prefix}:${id}`)));
+    return new Map(values.flatMap((value, i) => value ? [[ids[i], value] as const] : []));
+  }
+
+  async fixtures() {
+    const records: FixtureRecord[] = [];
+    let cursor: string | undefined;
+    do {
+      const query = kvs.query().where("key", WhereConditions.beginsWith(`fixture:${this.prefix}:`)).limit(100);
+      const page = await (cursor ? query.cursor(cursor) : query).getMany<FixtureRecord>();
+      records.push(...page.results.map(r => r.value).filter(r => r.status !== "DELETED"));
+      cursor = page.nextCursor;
+    } while (cursor);
+    return records;
+  }
+}

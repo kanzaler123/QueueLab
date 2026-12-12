@@ -107,6 +107,8 @@ export type History = {
   expectationFailures: string[];
 };
 export type CheckRun = Analysis & {
+  jiraStatus: JiraStatus;
+  policyFingerprint: string;
   schemaVersion: string;
   engineVersion: string;
   runId: string;
@@ -162,6 +164,11 @@ export type OracleRow = {
   cells: { issueId: string; local: Truth; jira: Truth; reasons: string[] }[];
 };
 export type OracleReport = {
+  policyId: string;
+  policyRevision: number;
+  policyFingerprint: string;
+  matrixCases: number;
+  domain: Domain;
   issues: Issue[];
   rows: OracleRow[];
   status: JiraStatus;

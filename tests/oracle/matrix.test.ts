@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import type { Issue, Policy } from "../../packages/contracts";
+import { template } from "../../packages/contracts/template";
+import { casesFor, matrix, queriesFor, runOracle, sameCase } from "../../apps/forge/src/oracle";
+import { check } from "../../packages/engine";
+import type { JiraClient } from "../../packages/jira";
+
+const policy: Policy = template({
+  id: "sample", revision: 0, serviceDeskId: "123", name: "Test", sourceFingerprint: "sample",
+  scope: "", domain: {
+    project: { id: "87", key: "OPS", name: "Operations" }, issueType: { id: "20", name: "问题" },
+    priorities: [{ id: "4", name: "高" }, { id: "7", name: "正常" }],
+    assumptions: [], includeEmptyPriority: false, complete: true,
+  }, queues: [], targets: [], regressions: [], exclusive: [], requireFallback: true, coverage: true,
+});
+
+const issues: Issue[] = [
+  { id: "843", key: "OPS-1", fields: { projectId: "87", issueTypeId: "20", priorityId: "4", labels: [] } },
+  { id: "844", key: "OPS-2", fields: { projectId: "87", issueTypeId: "20", priorityId: "7", labels: ["a", "b"] } },
+];
+
+describe("Oracle contract on scripted responses (no live Jira)", () => {
+  it("builds both complete powersets and literal case probes without extra labels", () => {
+    const cases = casesFor(policy);
+    expect(cases).toHaveLength(20);
+    for (const id of ["4", "7"]) {
+      const base = cases.slice(0, 16).filter(c => c.priorityId === id);
+      expect(base.map(c => c.labels)).toEqual([
+        [], ["a"], ["b"], ["a", "b"], ["VIP"], ["a", "VIP"], ["b", "VIP"], ["a", "b", "VIP"],
+      ]);
+    }
+    expect(cases.slice(16).map(c => c.labels)).toEqual([["Alpha"], ["ALPHA"], ["alpha"], ["客户"]]);
+    expect(sameCase(cases[16], { ...cases[16], labels: ["alpha"] })).toBe(false);
+  });
+
+  it("uses a fresh OTHER value even when the policy names the initial representative", () => {
+    const updated = { ...policy, targets: [...policy.targets, { queueId: "draft-general", when: 'labels = "QueueLab-Other"', expected: true }] };
+    const state = check(updated).witnesses.find(w => w.fields.otherLabel && !w.fields.labels?.length)!;
+    expect(casesFor(updated, state.fields)[0].labels).toEqual(["queuelab-other-x"]);
+    expect(() => casesFor(policy, { labels: [] })).toThrow(/witness/);
+  });
+
+  it("keeps query errors, disagreements and provisional index data separate", () => {
+    const rows = queriesFor(policy).map(() => ({ matchedIssues: [] as string[], errors: [] as string[] }));
+    rows[0].matchedIssues = ["844"];
+    rows[1].errors = ["Unknown field"];
+    const report = matrix(policy, issues, rows, false);
+    expect(report.status).toBe("JIRA_DISAGREES");
+    expect(report.rows[0].cells.map(c => [c.local, c.jira])).toEqual([[true, false], [false, true]]);
+    expect(report.rows[1].cells.map(c => c.jira)).toEqual(["unknown", "unknown"]);
+    expect(report.unknown).toBe(2);
+    expect(matrix(policy, issues, rows, true)).toMatchObject({ status: "PENDING_INDEX", differences: 0 });
+    expect(() => matrix(policy, issues, rows.slice(1), false)).toThrow("Incomplete");
+    expect(() => matrix(policy, [], rows, false)).toThrow("Incomplete");
+  });
+
+  it("invalidates the comparison if fields change between reads", async () => {
+    let calls = 0;
+    const client = {
+      issues: async () => ++calls === 1 ? issues : [issues[0], { ...issues[1], fields: { ...issues[1].fields, labels: [] } }],
+      stableMatch: async () => ({ status: "STABLE", matches: queriesFor(policy).map(() => ({ matchedIssues: [], errors: [] })) }),
+    } as unknown as JiraClient;
+    const result = await runOracle(client, policy, issues.map(i => i.id), new Map([["843", { priorityId: "4", labels: ["added"] }]]));
+    expect(result.status).toBe("PENDING_INDEX");
+    expect(result.diagnostics).toHaveLength(2);
+  });
+});

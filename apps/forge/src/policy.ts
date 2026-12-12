@@ -1,0 +1,107 @@
+import { fingerprint, type Domain, type Policy, type Queue } from "../../../packages/contracts";
+import { projectScope } from "../../../packages/contracts/template";
+import { JiraError, type JiraClient, type JiraProject } from "../../../packages/jira";
+import type { Storage } from "./storage";
+
+export function requireInput(ok: unknown, message: string): asserts ok {
+  if (!ok) throw new Error(message);
+}
+
+function text(s: string) {
+  return typeof s === "string" && !!s.trim() && s.length <= 4096;
+}
+
+export function validatePolicy(p: Policy, current: Policy, nativeQueues: Queue[]) {
+  requireInput(p.id === current.id && p.serviceDeskId === current.serviceDeskId &&
+    p.revision === current.revision && p.sourceFingerprint === current.sourceFingerprint &&
+    fingerprint(p.domain) === fingerprint(current.domain), "Source, domain or revision changed. Reload and check again.");
+  requireInput(text(p.name) && text(p.scope) && Array.isArray(p.queues) && p.queues.length <= 50 &&
+    typeof p.coverage === "boolean" && typeof p.requireFallback === "boolean" &&
+    Buffer.byteLength(JSON.stringify(p)) <= 100000, "Check the policy name, scope and size (50 queues, 100 KB maximum).");
+  const ids = new Set<string>();
+  for (const q of p.queues) {
+    requireInput(text(q.name) && text(q.jql) && typeof q.id === "string" && !ids.has(q.id)
+      && ["business", "fallback", "observer"].includes(q.role), "Invalid queue or duplicate ID.");
+    ids.add(q.id);
+    if (q.kind === "native") {
+      const source = nativeQueues.find(n => n.id === q.id);
+      requireInput(source && q.jql === source.jql && q.name === source.name, "Native queue changed. Reload the source or use a draft.");
+    } else {
+      requireInput(q.kind === "draft" && /^draft-[a-zA-Z0-9_-]{1,80}$/.test(q.id), "Invalid draft ID.");
+    }
+  }
+  requireInput(Array.isArray(p.exclusive) && p.exclusive.every(group =>
+    Array.isArray(group) && group.length >= 2 && new Set(group).size === group.length && group.every(id => ids.has(id))),
+    "Select distinct queues for mutual exclusion.");
+  requireInput(Array.isArray(p.targets) && p.targets.every(t =>
+    ids.has(t.queueId) && text(t.when) && typeof t.expected === "boolean"), "Invalid membership target.");
+  requireInput(Array.isArray(p.regressions) && p.regressions.length <= 100 && p.regressions.every(r =>
+    ids.has(r.queueId) && typeof r.issueId === "string" && /^[1-9]\d*$/.test(r.issueId)
+    && typeof r.expected === "boolean"), "Use up to 100 expectations with numeric issue IDs.");
+}
+
+export function sourceFingerprint(project: JiraProject) {
+  return fingerprint([project.projectId, project.serviceDeskId, [...project.queues].sort((a, b) => a.id.localeCompare(b.id))]);
+}
+
+export function regressionIds(p: Policy) {
+  return [...new Set(p.regressions.map(r => r.issueId))];
+}
+
+export async function readContext(jira: JiraClient, store: Storage, projectId: string, issueTypeId?: string) {
+  const project = await jira.importProject(projectId);
+  const issueTypes = await jira.issueTypes(projectId);
+  const issueType = issueTypeId === undefined ? issueTypes[0] : issueTypes.find(t => t.id === issueTypeId);
+  requireInput(issueType, "Select an issue type available in this project.");
+  const notices: string[] = [];
+  const domain: Domain = {
+    project: { id: projectId, name: project.projectName, key: project.projectKey },
+    issueType, priorities: [], includeEmptyPriority: false, complete: false,
+    assumptions: [
+      "Only the selected project and issue type, with a non-empty priority listed in create metadata.",
+      "Create metadata does not describe all historical issues or guarantee reachability.",
+      "Local semantics are provisional until checked on this site.",
+    ],
+  };
+  let canCreate = false;
+  if (project.permissions.create) {
+    try {
+      const meta = await jira.createMeta(projectId, issueType.id);
+      domain.priorities = meta.priorities;
+      domain.complete = meta.priorities.length > 0;
+      notices.push(...meta.blockers);
+      canCreate = project.permissions.delete && !meta.blockers.length;
+    } catch (error) {
+      if (!(error instanceof JiraError)) throw error;
+      notices.push(`Create metadata unavailable. ${error.message}`);
+    }
+  } else notices.push("Create Issues permission is required to read the priority domain.");
+  if (!project.permissions.delete) notices.push("Fixture creation requires Delete Issues for cleanup.");
+  const id = `${projectId}:${issueType.id}`;
+  const saved = await store.latest(id);
+  const source = sourceFingerprint(project);
+  let policy: Policy;
+  if (saved) {
+    requireInput(saved.serviceDeskId === project.serviceDeskId, "The service desk mapping has changed.");
+    if (saved.sourceFingerprint !== source || fingerprint(saved.domain) !== fingerprint(domain)) {
+      notices.push("Saved results are stale. Current queues and metadata have been reloaded. Review and check again.");
+    }
+    const queues = saved.queues.map(q => {
+      if (q.kind === "draft") return q;
+      const native = project.queues.find(n => n.id === q.id);
+      if (!native) {
+        notices.push("A saved queue is unavailable. Restore access or explicitly remove it and review any affected expectations.");
+        return { id: q.id, kind: q.kind, role: q.role, name: "Unavailable Jira queue", jql: "" };
+      }
+      return { ...native, role: q.role };
+    });
+    policy = { ...saved, queues, domain, sourceFingerprint: source };
+  } else {
+    policy = {
+      id, name: `${project.projectKey} · ${issueType.name}`, revision: 0, domain,
+      serviceDeskId: project.serviceDeskId, scope: projectScope(domain), queues: project.queues,
+      coverage: true, requireFallback: false, exclusive: [], targets: [], regressions: [], sourceFingerprint: source,
+    };
+  }
+  return { policy, project, issueTypes, notices, canCreate };
+}

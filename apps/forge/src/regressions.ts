@@ -1,0 +1,87 @@
+import { fingerprint, type History, type JiraStatus, type Policy } from "../../../packages/contracts";
+import { evaluate } from "../../../packages/engine";
+import type { JiraClient } from "../../../packages/jira";
+import { regressionIds, requireInput } from "./policy";
+
+export async function observe(jira: JiraClient, policy: Policy, candidate?: { queueId: string; jql: string }) {
+  const projectId = policy.domain.project.id;
+  const ids = regressionIds(policy);
+  const queries = [...policy.queues.map(q => q.jql), policy.scope, ...policy.targets.map(t => t.when)];
+  const names = [...policy.queues.map(q => q.name), "the scope", ...policy.targets.map((_, i) => `target ${i + 1}`), "the candidate"];
+  if (candidate) queries.push(candidate.jql);
+  const history: History = { status: "COMPLETE_FOR_SCOPE", observedIssueCount: 0, expectationFailures: [] };
+  const diagnostics: string[] = [];
+  const result = {
+    history, diagnostics, jiraStatus: "NOT_CHECKED" as JiraStatus,
+    addedIssueIds: [] as string[], removedIssueIds: [] as string[],
+  };
+  if (!ids.length) {
+    diagnostics.push("No real regression issues selected. Membership has not been verified.");
+    return result;
+  }
+  const issues = await jira.issues(projectId, ids);
+  requireInput(issues.every(i => i.fields.issueTypeId === policy.domain.issueType.id),
+    "A regression issue is outside the selected issue type.");
+  const { matches, status } = await jira.stableMatch(projectId, ids, queries);
+  const changed = fingerprint(issues) !== fingerprint(await jira.issues(projectId, ids));
+  if (status === "PENDING_INDEX" || changed) {
+    history.status = "PARTIAL";
+    diagnostics.push("Issue fields or search results have not settled. Check again.");
+    result.jiraStatus = "PENDING_INDEX";
+    return result;
+  }
+  history.observedIssueCount = issues.length;
+  let unknown = false, disagree = false;
+  for (const [index, row] of matches.entries()) {
+    if (row.errors.length) {
+      history.status = "PARTIAL";
+      diagnostics.push(...row.errors);
+      unknown = true;
+      continue;
+    }
+    const native = policy.queues[index];
+    if (native?.kind === "native") {
+      const actual = await jira.queueMembership(policy.serviceDeskId, native, ids);
+      if (ids.some(id => actual.includes(id) !== row.matchedIssues.includes(id))) {
+        disagree = true;
+        diagnostics.push(`${native.name}: native queue membership differs from jql/match.`);
+      }
+    }
+    for (const issue of issues) {
+      const local = evaluate(queries[index], issue.fields, policy.domain).match;
+      if (local === "unknown") unknown = true;
+      else if (row.matchedIssues.includes(issue.id) !== local) {
+        disagree = true;
+        diagnostics.push(`${issue.key}: Jira disagrees with ${names[index]}.`);
+      }
+    }
+  }
+  for (const test of policy.regressions) {
+    const which = policy.queues.findIndex(q => q.id === test.queueId);
+    const row = candidate?.queueId === test.queueId ? matches[matches.length - 1] : matches[which];
+    if (!row.errors.length && row.matchedIssues.includes(test.issueId) !== test.expected) {
+      history.expectationFailures.push(`Issue ${test.issueId} must ${test.expected ? "" : "not "}enter ${policy.queues[which].name}.`);
+    }
+  }
+  if (candidate) {
+    const before = matches[policy.queues.findIndex(q => q.id === candidate.queueId)];
+    const after = matches[matches.length - 1];
+    if (!before.errors.length && !after.errors.length) {
+      result.addedIssueIds = after.matchedIssues.filter(id => !before.matchedIssues.includes(id));
+      result.removedIssueIds = before.matchedIssues.filter(id => !after.matchedIssues.includes(id));
+    }
+    const scope = matches[policy.queues.length].matchedIssues;
+    if (![...result.addedIssueIds, ...result.removedIssueIds].some(id => scope.includes(id))) {
+      diagnostics.push("Select a real regression issue affected by this candidate.");
+      unknown = true;
+    }
+    for (const [i, target] of policy.targets.entries()) {
+      if (!matches[policy.queues.length + 1 + i].matchedIssues.some(id => scope.includes(id))) {
+        unknown = true;
+        diagnostics.push(`No selected issue exercises target ${i + 1} (${target.when}).`);
+      }
+    }
+  }
+  result.jiraStatus = disagree ? "JIRA_DISAGREES" : unknown ? "NOT_CHECKED" : "JIRA_CONFIRMED";
+  return result;
+}
