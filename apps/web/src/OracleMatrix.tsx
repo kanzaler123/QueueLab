@@ -1,0 +1,70 @@
+import { useState } from "react";
+import { Check, CircleHelp, Download, Minus, X } from "lucide-react";
+import type { Domain, OracleReport, Truth } from "../../../packages/contracts";
+import { JiraBadge, Notice, count, labelName, priorityName } from "./ui";
+
+function answer(value: Truth) {
+  return value === true ? "Match" : value === false ? "No match" : "Unknown";
+}
+
+export function OracleMatrix({ report, domain, exportReport }: {
+  report: OracleReport;
+  domain: Domain;
+  exportReport: () => void;
+}) {
+  const [selected, setSelected] = useState({ row: 0, column: 0 });
+  const row = report.rows[selected.row];
+  const issue = report.issues[selected.column];
+  const cell = row?.cells.find(c => c.issueId === issue?.id);
+
+  return (
+    <section className="panel stack">
+      <div className="row between wrap">
+        <h2>Local vs. Jira</h2>
+        <JiraBadge status={report.status} />
+      </div>
+      <p>{count(report.issues.length, "issue")} · {count(report.rows.length, "query", "queries")} · <strong>{count(report.differences, "difference")}</strong> · {report.unknown} unknown</p>
+      <p>{report.matrixCases}/20 standard fixture cases observed</p>
+      <p className="muted">Observed {report.observedAt}. These results apply only to the issues read back for your account.</p>
+      {report.diagnostics.map((message, i) => <Notice key={i} tone="warning">{message}</Notice>)}
+      {report.rows.flatMap((line, i) => line.errors.map((error, j) => <Notice key={`${i}-${j}`} tone="danger">{line.name} · {error}</Notice>))}
+      <div className="scroll oracle">
+        <table aria-label="Local model and Jira query comparison">
+          <thead><tr>
+            <th scope="col">Query</th>
+            {report.issues.map(issue => <th scope="col" key={issue.id}>{issue.key}</th>)}
+          </tr></thead>
+          <tbody>{report.rows.map((line, i) => <tr key={i}>
+            <th scope="row">{line.name}</th>
+            {report.issues.map((item, j) => {
+              const data = line.cells.find(c => c.issueId === item.id);
+              const unknown = !data || line.errors.length || data.local === "unknown" || data.jira === "unknown";
+              const mismatch = data?.local !== data?.jira;
+              const Icon = unknown ? CircleHelp : mismatch ? X : data?.local ? Check : Minus;
+              const label = unknown ? "Unknown" : mismatch ? "Diff" : data?.local ? "Both yes" : "Both no";
+              return <td key={item.id}>
+                <button aria-label={`${line.name}, ${item.key}, ${label}`}
+                  className={`cell ${unknown ? "warning" : mismatch ? "danger" : data?.local ? "success" : "neutral"}`}
+                  aria-pressed={i === selected.row && j === selected.column}
+                  onClick={() => setSelected({ row: i, column: j })}>
+                  <Icon size={15} />{label}
+                </button>
+              </td>;
+            })}
+          </tr>)}</tbody>
+        </table>
+      </div>
+      {issue && row && <div className="stack case-fields">
+        <h3>{row.name} · {issue.key}</h3>
+        <code>{row.jql}</code>
+        <p>{priorityName(domain, issue.fields.priorityId)} priority · Labels {labelName(issue.fields)}</p>
+        <p>Model · {answer(cell?.local ?? "unknown")} &nbsp; Jira · {answer(cell?.jira ?? "unknown")}</p>
+        {cell?.reasons.map((reason, i) => <p key={i}>{reason}</p>)}
+      </div>}
+      <div className="row wrap">
+        <button onClick={exportReport}><Download />Recheck & export JSON</button>
+        <p className="muted">Includes issue IDs, read-back fields and JQL.</p>
+      </div>
+    </section>
+  );
+}

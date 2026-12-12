@@ -1,0 +1,245 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Download, FlaskConical, GitCompareArrows, LayoutDashboard, LoaderCircle,
+  Play, RefreshCw, SlidersHorizontal, Workflow,
+} from "lucide-react";
+import * as client from "../../../packages/client";
+import type { CheckRun, Fixture, Policy, Witness, Workspace } from "../../../packages/contracts";
+import { Candidate } from "./Candidate";
+import { JiraChecks } from "./JiraChecks";
+import { PolicyEditor } from "./PolicyEditor";
+import { Workbench } from "./Workbench";
+import { Badge, Dialog, Notice, count, download, labelName, priorityName, type StartTask } from "./ui";
+
+const tabs = [
+  { name: "Workbench", icon: LayoutDashboard },
+  { name: "Policy", icon: SlidersHorizontal },
+  { name: "Compare", icon: GitCompareArrows },
+  { name: "Jira checks", icon: FlaskConical },
+] as const;
+type Page = typeof tabs[number]["name"];
+
+export function App() {
+  const [workspace, setWorkspace] = useState<Workspace>();
+  const [policy, setPolicy] = useState<Policy>();
+  const [run, setRun] = useState<CheckRun>();
+  const [page, setPage] = useState<Page>("Workbench");
+  const [caseItem, setCaseItem] = useState<Witness>();
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [confirmation, setConfirmation] = useState<{ title: string; text: string; proceed: () => void }>();
+  const [busy, setBusy] = useState<{ title: string; mode?: "batch" | "write"; progress?: string }>();
+  const controller = useRef<AbortController | null>(null);
+  const dirty = JSON.stringify(workspace?.policy) !== JSON.stringify(policy);
+  const synthetic = workspace?.mode === "synthetic";
+  const native = policy?.queues.filter(q => q.kind === "native").length ?? 0;
+  const drafts = (policy?.queues.length ?? 0) - native;
+
+  const start: StartTask = (title, task, mode) => {
+    if (controller.current) return;
+    controller.current = new AbortController();
+    const { signal } = controller.current;
+    setBusy({ title, mode });
+    setError("");
+    setMessage("");
+    task({ signal, onProgress: (count, total) => setBusy({ title, mode, progress: `${count} / ${total}` }) })
+      .catch(reason => {
+        if (reason?.name === "AbortError") return;
+        setError(reason instanceof Error ? reason.message : "The operation could not be completed.");
+        window.scrollTo(0, 0);
+      })
+      .finally(() => { setBusy(undefined); controller.current = null; });
+  };
+
+  function show(next: Page, item?: Witness) {
+    setPage(next);
+    setCaseItem(item);
+    setError("");
+    setMessage("");
+    window.scrollTo(0, 0);
+  }
+
+  function change(next: Policy) {
+    setPolicy(next);
+    setRun(undefined);
+    setCaseItem(undefined);
+    setMessage("");
+  }
+
+  function load(typeId?: string, saved?: { queueId: string; jql: string }) {
+    const read = () => start("Loading the project", async options => {
+      setRun(undefined);
+      setWorkspace(undefined);
+      setPolicy(undefined);
+      const data = await client.load(typeId);
+      options.signal.throwIfAborted();
+      setWorkspace(data);
+      change(data.policy);
+      show("Workbench");
+      if (data.mode === "synthetic" || saved || data.policy.revision) {
+        setRun(await client.check(data.policy, options));
+      }
+      if (saved) {
+        const queue = data.policy.queues.find(q => q.kind === "native" && q.id === saved.queueId);
+        if (queue?.jql === saved.jql) setMessage("The saved Jira JQL matches your candidate. Review the new check below.");
+        else setError("The reloaded Jira queue does not exactly match the candidate. Review its saved JQL.");
+      }
+    });
+    if (dirty) setConfirmation({ title: "Reload the project?", text: "This discards your unsaved policy changes.", proceed: read });
+    else read();
+  }
+
+  useEffect(() => { load(); }, []);
+
+  function check(next: Policy, save = false, exportResult = false) {
+    start(save ? "Saving and checking the policy" : "Checking queue rules", async options => {
+      setRun(undefined);
+      const current = save ? await client.save(next) : next;
+      if (save) setWorkspace(previous => previous && { ...previous, policy: current });
+      change(current);
+      const result = await client.check(current, options);
+      setRun(result);
+      show("Workbench");
+      if (exportResult) download("queuelab-check", { mode: workspace?.mode, policy: current, run: result });
+      if (save) setMessage(synthetic ? "Policy saved in this browser tab." : "Shared QueueLab policy saved.");
+    }, save ? "write" : undefined);
+  }
+
+  function updateFixtures(fixtures: Fixture[]) {
+    setWorkspace(previous => previous && { ...previous, fixtures });
+    const deleted = fixtures.filter(f => f.status === "DELETED").map(f => f.issueId);
+    if (run && (run.states.some(s => s.fixtureId && deleted.includes(s.fixtureId))
+      || policy?.regressions.some(r => deleted.includes(r.issueId)))) {
+      setRun(undefined);
+      setCaseItem(undefined);
+    }
+  }
+
+  function useTemplate(current: Policy) {
+    setConfirmation({
+      title: "Use guided drafts?",
+      text: "This replaces your working policy, including unsaved edits, with three QueueLab drafts. Jira queues stay unchanged.",
+      proceed: () => {
+        change(client.template(current));
+        show("Policy");
+      },
+    });
+  }
+
+  function remember(current: Policy, item: Witness) {
+    const { priorityId, labels } = item.fields;
+    const condition = [
+      priorityId === null ? "priority IS EMPTY" : priorityId && `priority = ${priorityId}`,
+      ...(labels?.map(label => `labels = ${JSON.stringify(label)}`) ?? []),
+      labels && !labels.length && (item.fields.otherLabel ? "labels IS NOT EMPTY" : "labels IS EMPTY"),
+    ].filter(Boolean).join(" AND ");
+    change(item.fixtureId
+      ? { ...current, regressions: [...current.regressions, { issueId: item.fixtureId, expected: true, queueId: "" }] }
+      : { ...current, targets: [...current.targets, { when: condition, expected: true, queueId: "" }] });
+    show("Policy");
+    setMessage(item.fixtureId ? "Choose the expected membership for this test issue."
+      : `Review the new condition for ${priorityName(current.domain, priorityId)} priority, labels ${labelName(item.fields)}. It can also match cases with additional labels. Choose the expected queue before saving.`);
+    requestAnimationFrame(() => document.getElementById("expectations")?.scrollIntoView());
+  }
+
+  return (
+    <>
+      <div inert={!!busy}>
+        <header className="topbar">
+          <div className="container row">
+            <div className="brand">
+              <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+                <rect width="32" height="32" rx="8" fill="#1260d8" />
+                <path d="M8 9h16M8 15h10M8 21h4" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" />
+                <path d="m17 21 3 3 6-7" fill="none" stroke="#a4f3dd" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              QueueLab
+            </div>
+            {workspace && <nav aria-label="QueueLab">
+              {tabs.map(({ name, icon: Icon }) => <button key={name}
+                aria-current={page === name ? "page" : undefined} onClick={() => { if (page !== name) show(name); }}>
+                <Icon />{name}
+              </button>)}
+            </nav>}
+            {workspace && <div className="row context">
+              {synthetic ? <Badge tone="info"><FlaskConical />Synthetic preview</Badge>
+                : <Badge><Workflow />{workspace.policy.domain.project.key}</Badge>}
+              <button className="icon" title="Reload project" aria-label="Reload project" onClick={() => load(policy?.domain.issueType.id)}>
+                <RefreshCw />
+              </button>
+            </div>}
+          </div>
+        </header>
+        <main className="container stack">
+          {error && <Notice tone="danger">{error}</Notice>}
+          {message && <Notice tone="info">{message}</Notice>}
+          {workspace && policy ? <>
+            <div className="row between wrap heading">
+              <div>
+                <div className="row wrap">
+                  <h1>{policy.name || "Untitled policy"}</h1>
+                  <Badge>{dirty ? "Unsaved edits" : policy.revision ? `v${policy.revision}` : "Draft policy"}</Badge>
+                </div>
+                <p className="muted">{policy.domain.project.name} / {policy.domain.issueType.name}
+                  {!!native && " · " + count(native, "Jira queue")}
+                  {!!drafts && " · " + count(drafts, "queue draft")}</p>
+              </div>
+              {page === "Workbench" && <div className="row wrap">
+                {run && <button onClick={() => check(policy, false, true)} title="Recheck current access and download JSON">
+                  <Download />Export
+                </button>}
+                <button className="primary" disabled={!policy.queues.length} onClick={() => check(policy)}>
+                  <Play />Run check
+                </button>
+              </div>}
+              {page === "Policy" && !synthetic && <button disabled={policy.domain.priorities.length < 2}
+                onClick={() => useTemplate(policy)}>Use guided drafts</button>}
+            </div>
+            {workspace.notices.map((notice, i) => <Notice key={i} tone="warning">{notice}</Notice>)}
+            {page === "Workbench" && (run ? <Workbench key={run.runId} policy={policy} run={run} synthetic={synthetic}
+              compare={item => show("Compare", item)} verify={item => show("Jira checks", item)}
+              remember={item => remember(policy, item)} />
+              : <section className="panel stack">
+                <h2>{dirty ? "Check your changes" : "Set up a policy"}</h2>
+                {!synthetic && <p>{count(workspace.nativeQueues.length, "Jira queue")} visible in {policy.domain.project.key}.
+                  Assign business and fallback roles, then choose which requests each queue should include.</p>}
+                <div className="row wrap">
+                  <button onClick={() => show("Policy")}>Review policy</button>
+                  {!synthetic && <button disabled={policy.domain.priorities.length < 2}
+                    onClick={() => useTemplate(policy)}>Use guided drafts</button>}
+                </div>
+              </section>)}
+            {page === "Policy" && <PolicyEditor workspace={workspace} policy={policy} change={change} dirty={dirty}
+              loadType={id => load(id)} submit={save => check(policy, save)} discard={() => change(workspace.policy)} />}
+            {page === "Compare" && <Candidate policy={policy} synthetic={synthetic} item={caseItem} start={start}
+              stage={(id, jql) => check({ ...policy, queues: policy.queues.map(q => q.id === id ? { ...q, jql } : q) })}
+              recheck={(queueId, jql) => load(policy.domain.issueType.id, { queueId, jql })} />}
+            {page === "Jira checks" && <JiraChecks policy={policy} workspace={workspace} start={start} selected={caseItem}
+              setFixtures={updateFixtures}
+              verified={(issueId, report) => {
+                if (!caseItem || !run || run.sourceFingerprint !== report.sourceFingerprint) return;
+                const verified = { ...caseItem, jiraStatus: report.status, fixtureId: issueId };
+                setRun({ ...run, states: run.states.map(item => item === caseItem ? verified : item) });
+                setCaseItem(verified);
+              }} />}
+          </> : !busy && <button className="primary" onClick={() => load()}>Retry connection</button>}
+        </main>
+      </div>
+      {confirmation && <Dialog title={confirmation.title} close={() => setConfirmation(undefined)}>
+        <p>{confirmation.text}</p>
+        <div className="row end">
+          <button onClick={() => setConfirmation(undefined)}>Cancel</button>
+          <button className="primary" onClick={() => { setConfirmation(undefined); confirmation.proceed(); }}>Continue</button>
+        </div>
+      </Dialog>}
+      {busy && <div className="loading">
+        <div className="panel row wrap" role="status">
+          <LoaderCircle className="spinner" size={18} />{busy.title} {busy.progress}
+          {busy.mode !== "write" && <button autoFocus onClick={() => controller.current?.abort()}>
+            {busy.mode === "batch" ? "Stop after this issue" : "Cancel"}
+          </button>}
+        </div>
+      </div>}
+    </>
+  );
+}

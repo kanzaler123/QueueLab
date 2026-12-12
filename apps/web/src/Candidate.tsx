@@ -1,0 +1,149 @@
+import { useState } from "react";
+import { ArrowRight, Copy, ExternalLink, GitCompareArrows, RefreshCw, WandSparkles } from "lucide-react";
+import * as client from "../../../packages/client";
+import type { CandidateResult, Domain, Fields, Policy, Witness } from "../../../packages/contracts";
+import { Badge, JiraBadge, Notice, count, labelName, priorityName, type StartTask } from "./ui";
+
+function Changes({ domain, result }: { domain: Domain; result: CandidateResult }) {
+  const { before, after, outsideScope, newFailures, resolved } = result;
+  const label = (fields: Fields) => [
+    fields.projectId !== domain.project.id && `Project ${fields.projectId}`,
+    fields.issueTypeId !== domain.issueType.id && `Type ${fields.issueTypeId}`,
+    `${priorityName(domain, fields.priorityId)} priority`,
+    `Labels · ${labelName(fields)}`,
+  ].filter(Boolean).join(" / ");
+  const rows = [
+    { name: "Added to queue", fields: result.added },
+    { name: "Removed from queue", fields: result.removed },
+    { name: "Changed outside scope", fields: outsideScope },
+    { name: "Resolved cases", fields: resolved.map(w => w.fields) },
+  ];
+
+  return (
+    <section className="panel stack">
+      <div className="row between wrap">
+        <h2>Impact on the model</h2>
+        <JiraBadge status={result.jiraStatus} />
+      </div>
+      <div className="row wrap comparison-status">
+        <span>{count(before.witnesses.length, "failing case")}</span><ArrowRight size={18} />
+        <strong>{count(after.witnesses.length, "failing case")}</strong>
+        <Badge tone={after.model.status === "UNKNOWN" ? "warning" : result.safe ? "success" : "danger"}>
+          {after.model.status === "UNKNOWN" ? "Incomplete" : result.safe ? "Model checks passed" : "Needs review"}
+        </Badge>
+      </div>
+      {[...after.model.unsupported, ...result.diagnostics].map((d, i) => <Notice key={i} tone="warning">{d}</Notice>)}
+      {[...result.parseErrors, ...result.expectationFailures].map((d, i) => <Notice key={i} tone="danger">{d}</Notice>)}
+      {outsideScope.length > 0 && <Notice tone="danger">This change would affect requests outside your scope.</Notice>}
+      {rows.map(row => <details key={row.name} className="change-row">
+        <summary>{row.name} ({row.fields.length})</summary>
+        {row.fields.length ? row.fields.map((fields, i) => <p key={i}>{label(fields)}</p>) : <p>None observed.</p>}
+      </details>)}
+      {[{ name: "New failures", items: newFailures }, { name: "All candidate failures", items: after.witnesses }].map(row =>
+        <details key={row.name} className="change-row" open={row.items.length > 0}>
+          <summary>{row.name} ({row.items.length})</summary>
+          {row.items.length ? row.items.map((item, i) =>
+            <p key={i}><strong>{label(item.fields)}</strong> · {item.violations.map(v => v.message).join(" ")}</p>)
+            : <p>None observed.</p>}
+        </details>)}
+      <h3>Regression membership changes</h3>
+      <p>Added · {result.addedIssueIds.join(", ") || "None observed"}</p>
+      <p>Removed · {result.removedIssueIds.join(", ") || "None observed"}</p>
+    </section>
+  );
+}
+
+type Props = {
+  policy: Policy;
+  synthetic: boolean;
+  item?: Witness;
+  start: StartTask;
+  stage: (id: string, jql: string) => void;
+  recheck: (id: string, jql: string) => void;
+};
+
+export function Candidate({ policy, synthetic, item, start, stage, recheck }: Props) {
+  const [queueId, setQueueId] = useState("");
+  const [jql, setJql] = useState("");
+  const [result, setResult] = useState<CandidateResult>();
+  const [copied, setCopied] = useState(false);
+  const queue = policy.queues.find(q => q.id === queueId);
+  const update = (next: string) => {
+    setJql(next);
+    setCopied(false);
+    setResult(undefined);
+  };
+  const actionable = result?.safe && result.after.model.complete && result.after.model.status === "PASS_MODEL" &&
+    !result.parseErrors.length && !result.expectationFailures.length && !result.outsideScope.length &&
+    result.jiraStatus !== "JIRA_DISAGREES" && result.jiraStatus !== "PENDING_INDEX";
+
+  return (
+    <div className="stack">
+      <section className="panel stack">
+        <div className="row between wrap">
+          <h2>Compare a queue change</h2>
+          <Badge tone="info">Preview only</Badge>
+        </div>
+        {item && <p>Selected case · <strong>{priorityName(policy.domain, item.fields.priorityId)}</strong> priority
+          · Labels <strong>{labelName(item.fields)}</strong></p>}
+        <label>Queue to change
+          <select value={queueId} onChange={event => {
+            const next = policy.queues.find(q => q.id === event.target.value);
+            setQueueId(next?.id ?? "");
+            update(next?.jql ?? "");
+          }}>
+            <option value="">Select a queue</option>
+            {policy.queues.map(q => <option key={q.id} value={q.id}>{q.name} · {q.role}</option>)}
+          </select>
+        </label>
+        {queue && <>
+          <div className="field-grid diff">
+            <div>
+              <h3>{queue.kind === "native" ? "Current Jira JQL" : "Current draft JQL"}</h3>
+              <code>{queue.jql}</code>
+            </div>
+            <label>Candidate JQL
+              <textarea rows={5} value={jql} onChange={event => update(event.target.value)} />
+            </label>
+          </div>
+          <div className="row wrap end">
+            {item && item.violations.length > 0 && <button onClick={() => start("Generating a candidate", async ({ signal }) => {
+              const next = await client.suggest(policy, queueId, item);
+              signal.throwIfAborted();
+              if (!next) throw new Error("No supported suggestion for this queue and case. Edit the candidate JQL manually.");
+              update(next);
+            })}><WandSparkles />Suggest JQL</button>}
+            <button className="primary" disabled={!jql.trim() || jql === queue.jql} onClick={() => {
+              setResult(undefined);
+              start("Comparing queue membership", async options => setResult(await client.compare(policy, queueId, jql, options)));
+            }}><GitCompareArrows />Compare candidate</button>
+          </div>
+          <p className="muted">A suggestion can add missing cases or remove an exclusive overlap from the selected queue. Review the JQL and check its impact.</p>
+        </>}
+      </section>
+      {result && queue && <>
+        <Changes result={result} domain={policy.domain} />
+        <section className="panel stack">
+          <h2>Review & recheck</h2>
+          {!actionable && <Notice tone="warning">Resolve the failures or incomplete checks before using this change.</Notice>}
+          {!synthetic && !actionable && <p>In Policy, add regression issues for the affected cases and each target condition. Save the policy and compare again.</p>}
+          <p>{queue.kind === "native" ? "Copy the JQL, edit this queue in Jira, then reload to compare the saved JQL and run the policy again."
+            : "Use this change in your QueueLab draft to run another check. The Jira queue configuration stays unchanged."}</p>
+          <div className="row wrap">
+            <button disabled={!actionable} onClick={() => start("Copying JQL", async () => {
+              await navigator.clipboard.writeText(jql);
+              setCopied(true);
+            })}><Copy />{copied ? "Copied JQL" : "Copy JQL"}</button>
+            {queue.kind === "native" ? <>
+              <button onClick={() => start("Opening Jira queues", async () => {
+                const { router } = await import("@forge/bridge");
+                await router.open(`/jira/servicedesk/projects/${encodeURIComponent(policy.domain.project.key)}/queues`);
+              })}><ExternalLink />Open Jira queues</button>
+              <button className="primary" onClick={() => recheck(queueId, jql)}><RefreshCw />Reload & recheck</button>
+            </> : <button className="primary" disabled={!actionable} onClick={() => stage(queueId, jql)}>Use in draft & check</button>}
+          </div>
+        </section>
+      </>}
+    </div>
+  );
+}
