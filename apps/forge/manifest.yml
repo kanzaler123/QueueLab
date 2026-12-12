@@ -1,0 +1,26 @@
+modules:
+  jiraServiceManagement:queuePage:
+    - key: queuelab
+      title: QueueLab
+      resource: workbench
+      resolver:
+        function: resolver
+  function:
+    - key: resolver
+      handler: dist/handler.handler
+resources:
+  - key: workbench
+    path: static/dist
+permissions:
+  scopes:
+    - read:servicedesk-request
+    - read:jira-work
+    - write:jira-work
+    - storage:app
+app:
+  id: ari:cloud:ecosystem::app/${QUEUELAB_APP_ID}
+  runtime:
+    name: nodejs24.x
+environment:
+  variables:
+    - QUEUELAB_APP_ID
