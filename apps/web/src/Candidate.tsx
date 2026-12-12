@@ -36,6 +36,11 @@ function Changes({ domain, result }: { domain: Domain; result: CandidateResult }
       {[...after.model.unsupported, ...result.diagnostics].map((d, i) => <Notice key={i} tone="warning">{d}</Notice>)}
       {[...result.parseErrors, ...result.expectationFailures].map((d, i) => <Notice key={i} tone="danger">{d}</Notice>)}
       {outsideScope.length > 0 && <Notice tone="danger">This change would affect requests outside your scope.</Notice>}
+      {result.resultFingerprint && <details className="change-row">
+        <summary>Comparison evidence</summary>
+        <p>{count(result.observedIssueCount ?? 0, "observed Jira issue")}</p>
+        <p>Result fingerprint · <code>{result.resultFingerprint}</code></p>
+      </details>}
       {rows.map(row => <details key={row.name} className="change-row">
         <summary>{row.name} ({row.fields.length})</summary>
         {row.fields.length ? row.fields.map((fields, i) => <p key={i}>{label(fields)}</p>) : <p>None observed.</p>}

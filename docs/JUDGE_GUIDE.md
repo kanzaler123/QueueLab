@@ -55,6 +55,17 @@ Open **Queues → Apps → QueueLab**. Use a licensed JSM agent account. If Jira
 6. Add real regression expectations for one affected issue and one issue exercising each target. In the guided example, use the first priority with empty labels and the same priority with VIP. Require the first to enter General support after the change, the second to enter Priority support and stay out of General support. Review the original failure, then compare the suggested General support rule again.
 7. For a native queue, copy the reviewed candidate, manually save it in Jira and choose **Reload & recheck**. Compare the exact returned JQL and the results. Keep the old rule for a manual rollback. Draft edits never write native rules.
 
+## Optional MCP check
+
+The workbench needs no assistant or MCP client. These steps describe a pending integration test. The development installation has external access disabled.
+
+1. For release acceptance, install the production build through its Sharing link on a dedicated site. Open the workbench, save a policy, reload it and copy the policy ID from **Check evidence & scope**. Use the same account for the UI and the client.
+2. With the site owner's approval, a site or organization administrator can open **Atlassian Administration → Apps → Sites → your site → Connected apps → QueueLab**. Check the installation and environment, then review **Expose tools to MCP-compatible apps** before enabling access. This setting applies to the installation. See the [Rovo MCP reference](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/).
+3. In an approved remote MCP client, add `https://mcp.atlassian.com/forge/<appId>`. Replace `<appId>` with the UUID following `ari:cloud:ecosystem::app/` in the installed app's manifest. In the OAuth 2.1 prompt, select that site, review the tools and scopes and authorize the connection. Do not send a CLI token to the client. Verify that it lists all three tools.
+4. Call `queuelab_get_policy` with the string `policyId`. Select a queue from the result. For both `queuelab_check_candidate` and `queuelab_compare_candidate` supply that `policyId`, the integer `revision` as `expectedRevision`, `policyFingerprint`, the selected `queueId` and the full proposed `jql` string (up to 4,096 characters). No actor input is needed.
+5. Compare the identical, unmodified JQL in **Compare change** on the reloaded policy. Match **Comparison evidence** to both tools' `resultFingerprint`. Check the model, failure count, Jira evidence, affected members and scope changes. A missing regression set leaves Jira unverified. Try an older revision to check `STALE`, an unsupported function to check `UNKNOWN` and a user without project access to check denial. None of the tools saves changes or creates test issues.
+6. Disconnect the test client and restore the prior exposure setting when the test is over. Record results privately. Tool inputs and results can include project rules, JQL and issue IDs.
+
 ## Recover and clean up
 
 Before deleting test issues, remove any corresponding saved regression expectations or replace them with lasting samples. In **Jira checks**, use **Export cleanup list**. A RESERVED row means creation was interrupted. Find the exact unique title in the test project, enter its numeric ID in **Recover ID** and let the app verify identity. If no matching issue can be confirmed, retain the record for manual investigation. Avoid repeating the batch blindly.

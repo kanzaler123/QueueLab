@@ -76,3 +76,17 @@ These are observations for one policy on one machine. A truncated scan can finis
 In the 2.2.0 JSM page, a temporary fourth business draft took Critical VIP cases with empty Impact and Medium or empty Urgency. The Priority support draft kept the remaining VIP cases. Neither the two original targets nor the fallback changed. The edit ran with **Check without saving**.
 
 The model checked 7 priorities × 4 label classes × 5 Urgency values × 5 Impact values. Four of 700 states failed the positive membership target. The protected VIP issue also failed its saved expectation. At Dec 12 19:52:25 UTC the new export contained 70 queries × 20 issues. All 1,400 predictions agreed with Jira. All 20 issues had business coverage, but all four VIP issues entered Urgency review instead of Priority support. The export matched the original IDs, base fields and native fingerprint. A fresh tab still showed the saved three drafts and 28/28 passing cases.
+
+## 2026-12-13 · Cleanup on development 2.2.0
+
+At `9b47ee7`, revision 4 was saved and read back with the three corrected QueueLab drafts, both VIP subgroup targets and no temporary regression issue expectations. The reloaded model passed 28/28 and the Jira regression status was unverified, as expected with no selected issues.
+
+The exported cleanup list matched all 20 original IDs and keys, project, issue type, requested priorities, labels and unique title markers. After reviewing the exact list in the workbench, one batch was deleted. The UI returned 20 deleted keys and no active records. At Dec 12 19:57:14 UTC, while Browse Projects and Delete Issues were still granted, the enhanced search restricted to that project and those 20 IDs returned HTTP 200 with zero matches and a final page. A separate bulk fetch of the same IDs returned HTTP 200 with zero issues. Reloading the project confirmed the empty active ledger.
+
+The demo project, installation and saved QueueLab policy remain available. The ledger retains deletion receipts and prior policy revisions can retain numeric test IDs. Local exports contain identifiers. They stay out of Git.
+
+## 2026-12-13 · Optional MCP and shared comparison
+
+The development 2.3.0 build passed 95 local tests, five Chromium scenarios, ESLint, type checking, bundling and Forge lint. Simulated Jira and KVS responses verified identical result fingerprints from the workbench resolver and both candidate actions, protected project access, stale inputs, unsupported predicates and no test creation or deletion. The first upload failed during TLS negotiation. The deployment list showed no new version. A retry succeeded and the installation was up to date.
+
+In the JSM workbench, revision 4 still passed 28/28. Previewing the old General support filter showed two model removals, two failures, no outside-scope changes and zero observed issues. Jira remained unverified and the change was disabled. The evidence panel showed a comparison fingerprint. The administration page identified the installation as Development 2.3.0 with external MCP access disabled. No external authorization, tool discovery, production deployment or live MCP call was performed. The [optional test procedure](JUDGE_GUIDE.md#optional-mcp-check) remains open.

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { FixturePlan, Policy, Workspace } from "../../packages/contracts";
+import type { CandidateResult, FixturePlan, Policy, Workspace } from "../../packages/contracts";
 import { template } from "../../packages/contracts/template";
-import { handler } from "../../apps/forge/src/index";
+import { checkCandidate, compareCandidate, getPolicy, handler } from "../../apps/forge/src/index";
 import { JiraClient, JiraError, type JiraProject } from "../../packages/jira";
 import { Storage } from "../../apps/forge/src/storage";
 
@@ -172,5 +172,76 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     expect(await invoke("compare", { policy, queueId: "draft-priority", jql: "priority = 9" })).toMatchObject({
       safe: false, jiraStatus: "JIRA_CONFIRMED", removedIssueIds: ["411"], expectationFailures: [expect.stringContaining("411")],
     });
+  });
+
+  it("shares one result fingerprint across the UI and both read-only actions", async () => {
+    const draft = await guided();
+    draft.regressions = [
+      { issueId: "411", queueId: "draft-priority", expected: true },
+      { issueId: "412", queueId: "draft-general", expected: true },
+    ];
+    vi.spyOn(JiraClient.prototype, "issues").mockResolvedValue([
+      { id: "411", key: "HD-11", fields: { projectId: "74", issueTypeId: "6", priorityId: "7", labels: ["VIP"] } },
+      { id: "412", key: "HD-12", fields: { projectId: "74", issueTypeId: "6", priorityId: "7", labels: [] } },
+    ]);
+    const both = ["411", "412"];
+    vi.spyOn(JiraClient.prototype, "stableMatch").mockResolvedValue({ status: "STABLE",
+      matches: [["411"], [], both, both, ["411"], ["411"], ["412"]].map(matchedIssues => ({ matchedIssues, errors: [] })) });
+    const policy = await invoke<Policy>("save", { policy: draft });
+    const previous = structuredClone(storage);
+    const create = vi.spyOn(JiraClient.prototype, "createFixture");
+    const remove = vi.spyOn(JiraClient.prototype, "cleanupFixture");
+    const context = { principal: { accountId: "reader" } };
+    const info = await getPolicy({ policyId: policy.id }, context);
+    expect(info).not.toHaveProperty("regressions");
+    expect(info).not.toHaveProperty("createdBy");
+    const queueId = "draft-general";
+    const narrow = policy.scope + " AND (priority = 9 OR (priority = 7 AND (labels != VIP OR labels IS EMPTY)))";
+    const jql = policy.scope + " AND (priority != 7 OR (priority = 7 AND (labels != VIP OR labels IS EMPTY)))";
+    const ui = await invoke<CandidateResult>("compare", { policy, queueId, jql }, "reader");
+    const input = { queueId, jql, policyId: info.policyId, expectedRevision: info.revision, policyFingerprint: info.policyFingerprint };
+    expect(ui.resultFingerprint).toMatch(/^[a-f0-9]{64}$/);
+    expect(await compareCandidate({ ...input, jql: narrow }, context)).toMatchObject({
+      safe: false, jiraStatus: "JIRA_CONFIRMED", changes: { outsideScope: 4 },
+    });
+    expect(await checkCandidate(input, context)).toMatchObject({
+      safe: true, resultFingerprint: ui.resultFingerprint, observedIssueCount: 2, jiraStatus: "JIRA_CONFIRMED", failingCases: 0,
+    });
+    expect(await compareCandidate(input, context)).toMatchObject({
+      safe: true, resultFingerprint: ui.resultFingerprint, changes: { addedIssueIds: ["412"], outsideScope: 0, resolved: 2 },
+    });
+    expect(storage).toEqual(previous);
+    expect(create).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("rejects actor injection, malformed actions, unsaved policies and denied project access", async () => {
+    const input = { policyId: "74:6" };
+    const context = { principal: { accountId: "reader" } };
+    await expect(getPolicy({ ...input, context: { accountId: "owner" } }, {})).rejects.toThrow(/authenticated/);
+    await expect(getPolicy({ ...input, accountId: "owner" }, context)).rejects.toThrow(/Unexpected/);
+    await expect(getPolicy({ policyId: "74:6:1" }, context)).rejects.toThrow(/policy ID/);
+    await expect(checkCandidate({ ...input, jql: "X".repeat(4097) }, context)).rejects.toThrow(/complete JQL/);
+    expect(JiraClient.prototype.importProject).not.toHaveBeenCalled();
+    await expect(getPolicy(input, context)).rejects.toThrow(/Save a QueueLab policy/);
+    await invoke("save", { policy: await guided() });
+    vi.mocked(JiraClient.prototype.importProject).mockRejectedValueOnce(new JiraError("DENIED", "Access revoked"));
+    await expect(getPolicy(input, context)).rejects.toThrow(/Access revoked/);
+  });
+
+  it("refuses stale comparisons and preserves unknown or unverified results", async () => {
+    const policy = await invoke<Policy>("save", { policy: await guided() });
+    const context = { accountId: "reader" };
+    const { policyId, policyFingerprint } = await getPolicy({ policyId: policy.id }, context);
+    const input = { policyId, policyFingerprint, expectedRevision: policy.revision, queueId: "draft-general", jql: "assignee = currentUser()" };
+    expect(await checkCandidate(input, context)).toMatchObject({
+      safe: false, jiraStatus: "NOT_CHECKED", model: { status: "UNKNOWN", complete: false },
+    });
+    expect(await compareCandidate({ ...input, expectedRevision: 0 }, context)).toMatchObject({ validity: "STALE", safe: false });
+    const changed = project();
+    changed.queues[0].jql = "priority = 9";
+    vi.mocked(JiraClient.prototype.importProject).mockResolvedValue(changed);
+    expect(await compareCandidate(input, context)).toMatchObject({ validity: "STALE", safe: false });
+    expect(JiraClient.prototype.parse).toHaveBeenCalledTimes(1);
   });
 });

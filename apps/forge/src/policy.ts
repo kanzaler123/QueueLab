@@ -1,10 +1,31 @@
 import { fingerprint, type Domain, type Policy, type Queue } from "../../../packages/contracts";
 import { projectScope } from "../../../packages/contracts/template";
-import { JiraError, type JiraClient, type JiraProject } from "../../../packages/jira";
-import type { Storage } from "./storage";
+import { JiraClient, JiraError, type JiraProject } from "../../../packages/jira";
+import { Storage } from "./storage";
 
 export function requireInput(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
+}
+
+export function projectSession(actor: unknown, projectId: unknown) {
+  requireInput(typeof actor === "string" && actor && typeof projectId === "string"
+    && /^[1-9]\d*$/.test(projectId), "Open QueueLab from an authenticated JSM project.");
+  return { actor, projectId, jira: new JiraClient(), store: new Storage(projectId, actor) };
+}
+
+export async function openPolicy(user: ReturnType<typeof projectSession>, issueTypeId: string, draft?: Policy) {
+  const { jira, store, projectId } = user;
+  const current = await readContext(jira, store, projectId, issueTypeId);
+  const policy = draft ?? current.policy;
+  validatePolicy(policy, current.policy, current.project.queues);
+  const fresh = async (saving = false) => {
+    const latest = await readContext(jira, store, projectId, issueTypeId);
+    requireInput(latest.policy.sourceFingerprint === policy.sourceFingerprint
+      && latest.policy.revision === policy.revision && fingerprint(latest.policy.domain) === fingerprint(policy.domain),
+      "Source, domain or policy changed during this check. Reload before comparing.");
+    requireInput(!saving || latest.project.permissions.admin, "Project administration permission changed. Reload before saving.");
+  };
+  return { ...user, current, fresh };
 }
 
 function text(s: string) {

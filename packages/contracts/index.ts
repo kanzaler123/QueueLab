@@ -131,6 +131,8 @@ export type CheckRun = Analysis & {
 };
 
 export type CandidateResult = Comparison & {
+  resultFingerprint?: string;
+  observedIssueCount?: number;
   parseErrors: string[];
   jiraStatus: JiraStatus;
   addedIssueIds: string[];

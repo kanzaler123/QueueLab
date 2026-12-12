@@ -227,6 +227,8 @@ export function Workbench(props: Props) {
       <details className="panel evidence">
         <summary>Check evidence & scope</summary>
         <dl>
+          <dt>Policy ID</dt><dd>{policy.id}</dd>
+          <dt>Policy fingerprint</dt><dd>{run.policyFingerprint}</dd>
           <dt>Scope</dt><dd><code>{policy.scope}</code></dd>
           <dt>Model</dt><dd>{model.status} · {model.exploredStates} of {model.totalStates} states explored · Engine {run.engineVersion}</dd>
           <dt>Assumptions</dt><dd>{model.assumptions.join(" ") || "None recorded"}</dd>

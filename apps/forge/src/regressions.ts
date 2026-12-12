@@ -1,7 +1,24 @@
 import { fingerprint, type History, type JiraStatus, type Policy } from "../../../packages/contracts";
-import { evaluate, referencedSelects } from "../../../packages/engine";
+import { engineVersion } from "../../../packages/contracts/run";
+import { compare, evaluate, referencedSelects } from "../../../packages/engine";
 import type { JiraClient } from "../../../packages/jira";
-import { regressionIds, requireInput } from "./policy";
+import { type openPolicy, regressionIds, requireInput } from "./policy";
+
+export async function reviewCandidate({ jira, fresh }: Awaited<ReturnType<typeof openPolicy>>,
+  policy: Policy, queueId: string, jql: string) {
+  requireInput(typeof jql === "string" && jql.trim() && jql.length <= 4096, "Enter a candidate up to 4096 characters.");
+  requireInput(policy.queues.some(q => q.id === queueId), "Choose a queue in this policy.");
+  const result = compare(policy, queueId, jql);
+  const parseErrors = (await jira.parse([jql, policy.scope, ...policy.queues.map(q => q.jql),
+    ...policy.targets.map(t => t.when)])).flat();
+  const { history, ...observation } = await observe(jira, policy, { queueId, jql });
+  await fresh();
+  const safe = result.safe && !parseErrors.length && !history.expectationFailures.length
+    && history.status === "COMPLETE_FOR_SCOPE" && observation.jiraStatus === "JIRA_CONFIRMED";
+  const evidence = { ...result, ...observation, safe, parseErrors, expectationFailures: history.expectationFailures,
+    observedIssueCount: history.observedIssueCount };
+  return { ...evidence, resultFingerprint: fingerprint({ engineVersion, policy, queueId, jql, evidence }) };
+}
 
 export async function observe(jira: JiraClient, policy: Policy, candidate?: { queueId: string; jql: string }) {
   const projectId = policy.domain.project.id;

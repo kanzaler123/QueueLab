@@ -5,7 +5,94 @@ modules:
       resource: workbench
       resolver:
         function: resolver
+  rovo:mcp:
+    - key: queuelab-tools
+      name: QueueLab
+      tools:
+        - queuelab_get_policy
+        - queuelab_check_candidate
+        - queuelab_compare_candidate
+  action:
+    - key: queuelab_get_policy
+      name: Get queue policy
+      function: get-policy
+      actionVerb: GET
+      description: Read a saved QueueLab policy, its queue IDs, rule support and current fingerprint.
+      inputs:
+        policyId:
+          title: Policy ID
+          type: string
+          required: true
+          description: Numeric project and issue type IDs separated by a colon.
+    - key: queuelab_check_candidate
+      name: Check queue candidate
+      function: check-candidate
+      actionVerb: GET
+      description: Check one proposed JQL against a saved QueueLab policy and return model and Jira evidence.
+      inputs:
+        policyId:
+          title: Policy ID
+          type: string
+          required: true
+          description: Numeric project and issue type IDs separated by a colon.
+        expectedRevision:
+          title: Saved revision
+          type: integer
+          required: true
+          description: Revision returned by queuelab_get_policy.
+        policyFingerprint:
+          title: Policy fingerprint
+          type: string
+          required: true
+          description: Current fingerprint returned by queuelab_get_policy.
+        queueId:
+          title: Queue ID
+          type: string
+          required: true
+          description: Native or draft queue ID from the policy.
+        jql:
+          title: Proposed JQL
+          type: string
+          required: true
+          description: A complete replacement query of at most 4096 characters.
+    - key: queuelab_compare_candidate
+      name: Compare queue candidate
+      function: compare-candidate
+      actionVerb: GET
+      description: Compare proposed JQL with a saved queue, including changed memberships and new failures.
+      inputs:
+        policyId:
+          title: Policy ID
+          type: string
+          required: true
+          description: Numeric project and issue type IDs separated by a colon.
+        expectedRevision:
+          title: Saved revision
+          type: integer
+          required: true
+          description: Revision returned by queuelab_get_policy.
+        policyFingerprint:
+          title: Policy fingerprint
+          type: string
+          required: true
+          description: Current fingerprint returned by queuelab_get_policy.
+        queueId:
+          title: Queue ID
+          type: string
+          required: true
+          description: Native or draft queue ID from the policy.
+        jql:
+          title: Proposed JQL
+          type: string
+          required: true
+          description: A complete replacement query of at most 4096 characters.
   function:
+    - key: get-policy
+      handler: dist/handler.getPolicy
+    - key: check-candidate
+      handler: dist/handler.checkCandidate
+    - key: compare-candidate
+      handler: dist/handler.compareCandidate
     - key: resolver
       handler: dist/handler.handler
 resources:
@@ -18,6 +105,14 @@ permissions:
     - write:jira-work
     - storage:app
 app:
+  rovo:
+    tag: queuelab
+    description: Inspect service queue policies and check the impact of proposed Jira filters.
+    keywords:
+      - service-desk
+      - queue-coverage
+      - jql
+      - regression
   runtime:
     name: nodejs24.x
   id: ari:cloud:ecosystem::app/46484fa4-3adf-4019-8ca4-fd7ae1acfe7d

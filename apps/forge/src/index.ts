@@ -1,35 +1,20 @@
 import { makeResolver, type Request } from "@forge/resolver";
-import { fingerprint, type Policy } from "../../../packages/contracts";
+import type { Policy } from "../../../packages/contracts";
 import type { Methods } from "../../../packages/contracts/api";
 import { report } from "../../../packages/contracts/run";
-import { check, compare } from "../../../packages/engine";
-import { JiraClient, JiraError } from "../../../packages/jira";
+import { check } from "../../../packages/engine";
+import { JiraError } from "../../../packages/jira";
 import { casesFor, runOracle, sameCase } from "./oracle";
-import { readContext, regressionIds, requireInput, validatePolicy } from "./policy";
-import { observe } from "./regressions";
-import { Storage } from "./storage";
+import { openPolicy, projectSession, readContext, regressionIds, requireInput } from "./policy";
+import { observe, reviewCandidate } from "./regressions";
+export { getPolicy, checkCandidate, compareCandidate } from "./actions";
 
 function session(context: Request["context"]) {
-  const actor = context.accountId;
-  const projectId = context.extension?.project?.id;
-  requireInput(typeof actor === "string" && actor && typeof projectId === "string"
-    && /^[1-9]\d*$/.test(projectId), "Open QueueLab from an authenticated JSM project.");
-  return { actor, projectId, jira: new JiraClient(), store: new Storage(projectId, actor) };
+  return projectSession(context.accountId, context.extension?.project?.id);
 }
 
-async function authorized(context: Request["context"], policy: Policy) {
-  const user = session(context);
-  const { jira, store, projectId } = user;
-  const current = await readContext(jira, store, projectId, policy.domain.issueType.id);
-  validatePolicy(policy, current.policy, current.project.queues);
-  const fresh = async (saving = false) => {
-    const latest = await readContext(jira, store, projectId, policy.domain.issueType.id);
-    requireInput(latest.policy.sourceFingerprint === policy.sourceFingerprint
-      && latest.policy.revision === policy.revision && fingerprint(latest.policy.domain) === fingerprint(policy.domain),
-      "Source, domain or policy changed during this check. Reload before comparing.");
-    requireInput(!saving || latest.project.permissions.admin, "Project administration permission changed. Reload before saving.");
-  };
-  return { ...user, current, fresh };
+function authorized(context: Request["context"], policy: Policy) {
+  return openPolicy(session(context), policy.domain.issueType.id, policy);
 }
 
 function bounded<T>(result: T) {
@@ -92,17 +77,7 @@ export const handler = makeResolver<Methods>({
   },
 
   async compare({ context, payload: { policy, queueId, jql } }) {
-    const { jira, fresh } = await authorized(context, policy);
-    requireInput(typeof jql === "string" && jql.trim() && jql.length <= 4096, "Enter a candidate up to 4096 characters.");
-    requireInput(policy.queues.some(q => q.id === queueId), "Choose a queue in this policy.");
-    const result = compare(policy, queueId, jql);
-    const parseErrors = (await jira.parse([jql, policy.scope, ...policy.queues.map(q => q.jql),
-      ...policy.targets.map(t => t.when)])).flat();
-    const { history, ...observation } = await observe(jira, policy, { queueId, jql });
-    await fresh();
-    const safe = result.safe && !parseErrors.length && !history.expectationFailures.length
-      && history.status === "COMPLETE_FOR_SCOPE" && observation.jiraStatus === "JIRA_CONFIRMED";
-    return bounded({ ...result, ...observation, safe, parseErrors, expectationFailures: history.expectationFailures });
+    return bounded(await reviewCandidate(await authorized(context, policy), policy, queueId, jql));
   },
 
   async oracle({ context, payload: { policy, issueIds } }) {
