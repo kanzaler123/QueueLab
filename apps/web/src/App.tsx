@@ -66,7 +66,7 @@ export function App() {
     setMessage("");
   }
 
-  function load(typeId?: string, saved?: { queueId: string; jql: string }) {
+  function load(typeId?: string) {
     const read = () => start("Loading the project", async options => {
       setRun(undefined);
       setWorkspace(undefined);
@@ -76,13 +76,8 @@ export function App() {
       setWorkspace(data);
       change(data.policy);
       show("Workbench");
-      if (data.mode === "synthetic" || saved || data.policy.revision) {
+      if (data.mode === "synthetic" || data.policy.revision) {
         setRun(await client.check(data.policy, options));
-      }
-      if (saved) {
-        const queue = data.policy.queues.find(q => q.kind === "native" && q.id === saved.queueId);
-        if (queue?.jql === saved.jql) setMessage("The saved Jira JQL matches your candidate. Review the new check below.");
-        else setError("The reloaded Jira queue does not exactly match the candidate. Review its saved JQL.");
       }
     });
     if (dirty) setConfirmation({ title: "Reload the project?", text: "This discards your unsaved policy changes.", proceed: read });
@@ -90,6 +85,27 @@ export function App() {
   }
 
   useEffect(() => { load(); }, []);
+
+  function recheck(current: Policy, queueId: string, jql: string) {
+    start("Reloading the Jira queue and checking the policy", async options => {
+      setRun(undefined);
+      show("Policy");
+      const data = await client.load(current.domain.issueType.id);
+      options.signal.throwIfAborted();
+      const queue = data.nativeQueues.find(q => q.id === queueId);
+      if (queue?.jql !== jql) {
+        throw new Error("The reloaded Jira queue does not exactly match the candidate. Review its saved JQL.");
+      }
+      const revised = { ...current, sourceFingerprint: data.policy.sourceFingerprint,
+        queues: current.queues.map(q => q.id === queueId ? { ...q, jql: queue.jql } : q) };
+      const result = await client.check(revised, options);
+      setWorkspace(data);
+      change(revised);
+      setRun(result);
+      show("Workbench");
+      setMessage("The saved Jira JQL matches your candidate. Review the new check below.");
+    });
+  }
 
   function check(next: Policy, save = false, exportResult = false) {
     start(save ? "Saving and checking the policy" : "Checking queue rules", async options => {
@@ -106,6 +122,33 @@ export function App() {
       }
       change(current);
       const result = await client.check(current, options);
+      const linked = exportResult && run ? run.states.filter(item => item.fixtureId) : [];
+      if (linked.length) {
+        const { referencedLabels, representsCase } = await import("../../../packages/engine");
+        const labels = referencedLabels(current);
+        const states = new Map(result.states.map(item => [fingerprint(item.fields), item]));
+        for (let i = 0; i < linked.length; i += 50) {
+          options.signal.throwIfAborted();
+          const batch = linked.slice(i, i + 50);
+          const report = await client.oracle(current, [...new Set(batch.map(item => item.fixtureId!))]);
+          options.signal.throwIfAborted();
+          if (report.status !== "JIRA_CONFIRMED" || report.policyFingerprint !== result.policyFingerprint ||
+            report.engineVersion !== result.engineVersion) {
+            throw new Error("Jira could not reconfirm the linked cases. Review Jira checks before exporting.");
+          }
+          for (const item of batch) {
+            const state = states.get(fingerprint(item.fields));
+            const issue = report.issues.find(issue => issue.id === item.fixtureId);
+            if (!state || !issue || !representsCase(state.fields, issue.fields, labels)) {
+              throw new Error("A linked issue no longer represents its model case. Verify it again before exporting.");
+            }
+            state.fixtureId = issue.id;
+            state.jiraStatus = report.status;
+          }
+          result.observedUntil = report.observedAt;
+        }
+        result.witnesses = result.states.filter(item => item.violations.length);
+      }
       setRun(result);
       show("Workbench");
       if (exportResult) download("queuelab-check", { mode: workspace?.mode, policy: current, run: result });
@@ -181,7 +224,7 @@ export function App() {
             </div>
             {workspace && <nav aria-label="QueueLab">
               {tabs.map(({ name, icon: Icon }) => <button key={name}
-                aria-current={page === name ? "page" : undefined} onClick={() => { if (page !== name) show(name); }}>
+                aria-current={page === name ? "page" : undefined} onClick={() => { if (page !== name) show(name, name === "Workbench" ? caseItem : undefined); }}>
                 <Icon />{name}
               </button>)}
             </nav>}
@@ -220,7 +263,7 @@ export function App() {
                 onClick={() => useTemplate(policy)}>Use guided drafts</button>}
             </div>
             {workspace.notices.map((notice, i) => <Notice key={i} tone="warning">{notice}</Notice>)}
-            {page === "Workbench" && (run ? <Workbench key={run.runId} policy={policy} run={run} synthetic={synthetic}
+            {page === "Workbench" && (run ? <Workbench key={run.runId} policy={policy} run={run} synthetic={synthetic} initialCase={caseItem}
               compare={item => show("Compare", item)} verify={item => show("Jira checks", item)}
               remember={item => remember(policy, item)} />
               : <section className="panel stack">
@@ -237,15 +280,15 @@ export function App() {
               loadType={id => load(id)} submit={save => check(policy, save)} discard={() => change(workspace.policy)} />}
             {page === "Compare" && <Candidate policy={policy} synthetic={synthetic} item={caseItem} start={start}
               stage={(id, jql) => check({ ...policy, queues: policy.queues.map(q => q.id === id ? { ...q, jql } : q) })}
-              recheck={(queueId, jql) => load(policy.domain.issueType.id, { queueId, jql })} />}
+              recheck={(queueId, jql) => recheck(policy, queueId, jql)} />}
             {page === "Jira checks" && <JiraChecks policy={policy} workspace={workspace} start={start} selected={caseItem}
               setFixtures={updateFixtures}
               verified={(issueId, report) => {
                 if (!caseItem || !run || run.sourceFingerprint !== report.sourceFingerprint ||
                   run.policyFingerprint !== report.policyFingerprint) return;
                 const verified = { ...caseItem, jiraStatus: report.status, fixtureId: issueId };
-                const attach = (item: Witness) => item === caseItem ? verified : item;
-                setRun({ ...run, states: run.states.map(attach), witnesses: run.witnesses.map(attach) });
+                const states = run.states.map(item => item === caseItem ? verified : item);
+                setRun({ ...run, states, witnesses: states.filter(item => item.violations.length) });
                 setCaseItem(verified);
               }} />}
           </> : !busy && <button className="primary" onClick={() => load()}>Retry connection</button>}

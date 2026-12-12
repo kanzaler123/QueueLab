@@ -9,6 +9,7 @@ import { Badge, JiraBadge, Notice, labelName, priorityName, workflowName } from 
 type Props = {
   policy: Policy;
   run: CheckRun;
+  initialCase?: Witness;
   synthetic: boolean;
   compare: (item: Witness) => void;
   verify: (item: Witness) => void;
@@ -209,7 +210,7 @@ function CaseDetail({ selected, policy, synthetic, compare, verify, remember }: 
 export function Workbench(props: Props) {
   const { run, policy } = props;
   const { states, model, history } = run;
-  const [selected, select] = useState(() => states.find(item => item.fixtureId) ?? states.find(item => item.violations.length) ?? states[0]);
+  const [selected, select] = useState(() => props.initialCase ?? states.find(item => item.fixtureId) ?? states.find(item => item.violations.length) ?? states[0]);
   return (
     <div className="stack">
       <Summary {...props} />
