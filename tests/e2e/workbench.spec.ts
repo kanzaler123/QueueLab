@@ -58,6 +58,15 @@ test("reports lost target membership despite coverage by a new queue", async ({ 
   await expect(page.getByText("Failed", { exact: true })).toBeVisible();
 });
 
+test("keeps failed sample expectations visible when every model case passes", async ({ page }) => {
+  await page.getByRole("button", { name: "Policy", exact: true }).click();
+  await page.getByLabel("JQL for Priority support").fill('priority = "High" OR labels IS EMPTY');
+  await page.getByLabel("JQL for General support").fill('priority != "High" AND labels IS NOT EMPTY');
+  await page.getByRole("button", { name: "Check without saving" }).click();
+  await expect(page.getByText("8 of 8 in-scope cases passed the model check.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Regression expectations failed" })).toBeVisible();
+});
+
 test("an OTHER expectation excludes labels referenced only outside the scope", async ({ page }) => {
   await page.getByRole("button", { name: "Policy", exact: true }).click();
   const scope = page.getByLabel("In-scope requests (JQL)");

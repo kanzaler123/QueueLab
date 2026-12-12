@@ -35,8 +35,10 @@ function Summary({ run, synthetic }: Pick<Props, "run" | "synthetic">) {
   const onlyCoverage = failing > 0 && witnesses.every(w => w.violations.every(v => v.kind === "coverage"));
   const disagreement = run.jiraStatus === "JIRA_DISAGREES";
   const partial = !historyComplete || run.jiraStatus === "PENDING_INDEX";
-  const TitleIcon = disagreement || failing ? ShieldAlert : !complete || partial ? CircleHelp : CheckCircle2;
+  const failed = disagreement || failing > 0 || history.expectationFailures.length > 0;
+  const TitleIcon = failed ? ShieldAlert : !complete || partial ? CircleHelp : CheckCircle2;
   const title = disagreement ? "Model and Jira results differ" : !complete ? "Model check incomplete"
+    : !failing && history.expectationFailures.length ? "Regression expectations failed"
     : !failing ? partial ? "Regression check incomplete" : "Model checks passed"
     : `${failing} ${failing === 1 ? "case" : "cases"} ${onlyCoverage
       ? failing === 1 ? "misses all business queues" : "miss all business queues"
@@ -47,7 +49,7 @@ function Summary({ run, synthetic }: Pick<Props, "run" | "synthetic">) {
   return (
     <section className="panel overview">
       <div className="row">
-        <span className={`status-icon ${disagreement || failing ? "danger" : !complete || partial ? "warning" : "success"}`}><TitleIcon size={23} /></span>
+        <span className={`status-icon ${failed ? "danger" : !complete || partial ? "warning" : "success"}`}><TitleIcon size={23} /></span>
         <div>
           <h2>{title}</h2>
           <p className="muted">{complete ? `${states.length - failing} of ${states.length} in-scope cases passed the model check.`
