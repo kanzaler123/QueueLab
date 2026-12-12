@@ -105,7 +105,7 @@ function assess(plan: Plan, fields: Fields): Witness {
   return { fields, matches, violations, fallbackOnly, jiraStatus: "NOT_CHECKED" };
 }
 
-function scan(plans: Plan[], options: EngineOptions, visit?: (fields: Fields, states: Witness[]) => void) {
+function scan(plans: Plan[], options: EngineOptions, visit?: (fields: Fields, states: Witness[], probeOutside: boolean) => void) {
   const { domain } = plans[0].policy;
   const labels = [...new Set(plans.flatMap(plan => plan.labels))].sort();
   const priorities: (string | null)[] = domain.priorities.map(priority => priority.id);
@@ -160,7 +160,7 @@ function scan(plans: Plan[], options: EngineOptions, visit?: (fields: Fields, st
       if (state.violations.length) results[i].witnesses.push(state);
       return state;
     }) : [];
-    if (inScope !== "unknown" && (!selects.length || size <= limit)) visit?.(fields, states);
+    if (inScope !== "unknown") visit?.(fields, states, !selects.length || size <= limit);
     explored++;
     options.onProgress?.(explored, totalStates);
   }
@@ -208,7 +208,7 @@ export function compare(policy: Policy, queueId: string, jql: string, options: E
   while (policy.domain.priorities.some(p => p.id === otherPriority)) otherPriority += "_";
   const additional: (string | null)[] = [otherPriority];
   if (!policy.domain.includeEmptyPriority) additional.push(null);
-  const [before, after] = scan([original, edited], options, (fields, [a, b]) => {
+  const [before, after] = scan([original, edited], options, (fields, [a, b], probeOutside) => {
     if (a && b) {
       const was = a.matches[queueId].match;
       const now = b.matches[queueId].match;
@@ -220,6 +220,7 @@ export function compare(policy: Policy, queueId: string, jql: string, options: E
     } else {
       inspectOutside(fields);
     }
+    if (!probeOutside) return;
     const probes = [fields];
     if (fields.priorityId === policy.domain.priorities[0]?.id) {
       for (const priorityId of additional) {

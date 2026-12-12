@@ -20,6 +20,17 @@ const issues: Issue[] = [
 ];
 
 describe("Oracle contract on scripted responses (no live Jira)", () => {
+  it("distinguishes a draft from a native queue with the same name and JQL in exported rows", () => {
+    const draft = policy.queues[0];
+    const mixed: Policy = { ...policy, queues: [draft, { ...draft, id: "34", kind: "native", role: "observer" }] };
+    const rows = queriesFor(mixed).map(() => ({ matchedIssues: [], errors: [] }));
+    const report = matrix(mixed, issues, rows, false);
+    expect(report.rows.slice(-2).map(row => row.queue)).toEqual([
+      { id: draft.id, kind: "draft", role: "business" }, { id: "34", kind: "native", role: "observer" },
+    ]);
+    expect(report.rows[0].queue).toBeUndefined();
+  });
+
   it("probes only referenced single-select fields and never writes them in a fixture", () => {
     const selects = [{ id: "44", name: "Impact", options: [{ id: "101", name: "Local" }, { id: "102", name: "Wide" }] }];
     const scoped = { ...policy, domain: { ...policy.domain, selects } };

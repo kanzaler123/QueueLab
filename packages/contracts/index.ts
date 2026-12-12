@@ -169,6 +169,7 @@ export type Workspace = {
 export type OracleRow = {
   jql: string;
   name: string;
+  queue?: Pick<Queue, "id" | "kind" | "role">;
   errors: string[];
   cells: { issueId: string; local: Truth; jira: Truth; reasons: string[] }[];
 };

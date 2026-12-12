@@ -125,6 +125,11 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     policy.queues[0].jql = policy.scope + " AND priority = 7";
     vi.mocked(JiraClient.prototype.parse).mockResolvedValueOnce([["Not supported by this site"]]);
     expect(await invoke("check", { policy })).toMatchObject({ model: { status: "UNKNOWN", complete: false } });
+    const jql = policy.scope + " AND priority = 9";
+    vi.mocked(JiraClient.prototype.parse).mockResolvedValueOnce([["Candidate rejected by Jira"]]);
+    expect(await invoke("compare", { policy, queueId: "draft-general", jql })).toMatchObject({
+      safe: false, parseErrors: ["Candidate rejected by Jira"], after: { model: { status: "UNKNOWN", complete: false } },
+    });
   });
 
   it("requires a preview, exact project and same caller before dispatching a create", async () => {

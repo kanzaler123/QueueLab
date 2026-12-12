@@ -9,8 +9,17 @@ export async function reviewCandidate({ jira, fresh }: Awaited<ReturnType<typeof
   requireInput(typeof jql === "string" && jql.trim() && jql.length <= 4096, "Enter a candidate up to 4096 characters.");
   requireInput(policy.queues.some(q => q.id === queueId), "Choose a queue in this policy.");
   const result = compare(policy, queueId, jql);
-  const parseErrors = (await jira.parse([jql, policy.scope, ...policy.queues.map(q => q.jql),
-    ...policy.targets.map(t => t.when)])).flat();
+  const parsed = await jira.parse([jql, policy.scope, ...policy.queues.map(q => q.jql),
+    ...policy.targets.map(t => t.when)]);
+  const parseErrors = parsed.flat();
+  if (parseErrors.length) {
+    result.after.model.status = "UNKNOWN";
+    result.after.model.complete = false;
+    if (parsed.slice(1).some(errors => errors.length)) {
+      result.before.model.status = "UNKNOWN";
+      result.before.model.complete = false;
+    }
+  }
   const { history, ...observation } = await observe(jira, policy, { queueId, jql });
   await fresh();
   const safe = result.safe && !parseErrors.length && !history.expectationFailures.length

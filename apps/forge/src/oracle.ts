@@ -74,7 +74,7 @@ export function queriesFor(policy: Policy, issues: Issue[] = []) {
     ...queries.map((jql, i) => ({ name: `Probe ${i + 1}`, jql })),
     { name: "Scope", jql: policy.scope },
     ...policy.targets.map((target, i) => ({ name: `Target ${i + 1}`, jql: target.when })),
-    ...policy.queues.map(queue => ({ name: queue.name, jql: queue.jql })),
+    ...policy.queues.map(({ name, jql, id, kind, role }) => ({ name, jql, queue: { id, kind, role } })),
   ];
 }
 

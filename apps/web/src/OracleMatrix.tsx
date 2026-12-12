@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, CircleHelp, Download, Minus, X } from "lucide-react";
 import type { Domain, OracleReport, Truth } from "../../../packages/contracts";
-import { JiraBadge, Notice, count, labelName, priorityName, workflowName } from "./ui";
+import { Badge, JiraBadge, Notice, count, labelName, priorityName, workflowName } from "./ui";
 
 function answer(value: Truth) {
   return value === true ? "Match" : value === false ? "No match" : "Unknown";
@@ -35,7 +35,7 @@ export function OracleMatrix({ report, domain, exportReport }: {
             {report.issues.map(issue => <th scope="col" key={issue.id}>{issue.key}</th>)}
           </tr></thead>
           <tbody>{report.rows.map((line, i) => <tr key={i}>
-            <th scope="row">{line.name}</th>
+            <th scope="row">{line.name} {line.queue && <Badge>{line.queue.kind === "native" ? "Jira" : "Draft"}</Badge>}</th>
             {report.issues.map((item, j) => {
               const data = line.cells.find(c => c.issueId === item.id);
               const unknown = !data || line.errors.length || data.local === "unknown" || data.jira === "unknown";
@@ -43,7 +43,7 @@ export function OracleMatrix({ report, domain, exportReport }: {
               const Icon = unknown ? CircleHelp : mismatch ? X : data?.local ? Check : Minus;
               const label = unknown ? "Unknown" : mismatch ? "Diff" : data?.local ? "Both yes" : "Both no";
               return <td key={item.id}>
-                <button aria-label={`${line.name}, ${item.key}, ${label}`}
+                <button aria-label={`${line.name}${line.queue ? ", " + line.queue.kind : ""}, ${item.key}, ${label}`}
                   className={`cell ${unknown ? "warning" : mismatch ? "danger" : data?.local ? "success" : "neutral"}`}
                   aria-pressed={i === selected.row && j === selected.column}
                   onClick={() => setSelected({ row: i, column: j })}>
@@ -55,7 +55,7 @@ export function OracleMatrix({ report, domain, exportReport }: {
         </table>
       </div>
       {issue && row && <div className="stack case-fields">
-        <h3>{row.name} · {issue.key}</h3>
+        <h3>{row.name} · {issue.key} {row.queue && <Badge>{row.queue.kind === "native" ? "Jira" : "Draft"} · {row.queue.role}</Badge>}</h3>
         <code>{row.jql}</code>
         <p>{priorityName(domain, issue.fields.priorityId)} priority · Labels {labelName(issue.fields)}</p>
         <p>{workflowName(domain, issue.fields)}</p>

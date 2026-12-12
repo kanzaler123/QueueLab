@@ -18,9 +18,13 @@ The default state budget is 2,048. For L distinct labels and P priority classes 
 
 Each referenced single-select field multiplies the state count by its option count plus one for empty. Only fields named by the scope, queues, targets or candidate are read from issues. An absent or obsolete option stays unknown. The model may include an empty value even when new issues have a default. Existing issues are required to confirm these cases. Fixture creation never sets a workflow or custom field.
 
+As of engine 0.3.1, over-budget comparisons retain changes from the states already visited. For oversized single-select combinations, additional outside-domain probes are skipped. Counts in an incomplete comparison are partial and a zero does not prove absence. A Jira parse error leaves the candidate model UNKNOWN and prevents use of the change.
+
 The guided domain assumes a nonempty priority drawn from the selected create metadata. Changes are guarded against other projects, types, priorities and off-domain status and option values. Create metadata does not establish historical defaults, customer portal submission or assignment. Label case folding is an assumption outside the observed literals. Other custom fields, components, functions including `currentUser()`, SLA/time predicates, history operators, prefix NOT and saved-filter references remain outside the model. Real regression expectations can be observed independently.
 
 ## Oracle protocol
+
+Starting in development 2.4.0 each queue row carries the queue ID, kind and role. The UI distinguishes Jira queues and QueueLab drafts even if their names and JQL are identical. Earlier exports predate this metadata and remain unchanged.
 
 Select two actual priorities. For each, use all eight subsets of a, b and VIP. VIP is the third, unreferenced value in the probes for a and b. It is also an explicit predicate in the guided queue drafts. Add four single-label cases on the first priority, Alpha, ALPHA, alpha and 客户. A title marker keeps EMPTY genuinely empty. These are Jira issues created under the current agent, with no claim of submission through a JSM request type.
 

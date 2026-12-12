@@ -54,6 +54,11 @@ describe("Single-select field context", () => {
     expect(risk.after.model.status).toBe("PASS_MODEL");
     expect(risk.safe).toBe(false);
     expect(risk.outsideScope.some(f => f.selectIds?.["42"] === "OTHER")).toBe(true);
+    const limited = compare(p, "b", jql, { maxStates: 5 });
+    expect(limited.safe).toBe(false);
+    expect(limited.after.model.status).toBe("UNKNOWN");
+    expect(limited.added).toEqual([witness.fields]);
+    expect(limited.resolved).toHaveLength(1);
   });
 });
 
