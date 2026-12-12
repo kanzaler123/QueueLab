@@ -15,4 +15,4 @@
 | P8 distribution | blocked | Requires a production sharing link and an independent site administrator. |
 | P9 submission | in_progress | [English entry](DEVPOST.md), [test guide](JUDGE_GUIDE.md) and [private walkthrough](DEMO_SCRIPT.md) drafted. The release recording, public video and submission are pending. |
 
-Development 2.5.0 is installed on the single demo site. The reloaded policy uses engine 0.3.1 and passes 28/28 model cases. No current Jira regression is claimed after cleanup. No production release, app sharing or bonus has been asserted.
+Development 2.6.0 is installed on the single demo site. The reloaded policy uses engine 0.3.1 and passes 28/28 model cases. No current Jira regression is claimed after cleanup. No production release, app sharing or bonus has been asserted.

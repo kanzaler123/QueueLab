@@ -112,3 +112,13 @@ The two private [English rehearsals](DEMO_SCRIPT.md) include captions and local 
 An offline browser test found that a tab could still list an issue after another tab deleted it. Requesting receipts alone still failed when the simulated KVS query returned the old creation record. At `b84dace` the resolver also reads apparently active records by key. With the delayed index, refreshing retained the other 19 records and removed the deleted ID, its stale matrix and its entry in the cleanup export. The simulated fresh-site run also passed, including the interrupted cleanup. The test suite passed 97 Vitest and five Playwright cases, ESLint, type checking, build and Forge lint.
 
 The CLI deployed development 2.5.0 and reported the only Jira installation up to date. After reloading, the embedded page served `index-DLElwB1C.js`, matching the local build. Revision 4 passed 28 of 28 model cases and displayed **Jira unverified**. Using **Refresh** in **Jira checks** confirmed no active registrations. This deployment check created no issues and changed no native queues.
+
+## 2026-12-13 · Rechecking a native edit and exporting linked cases
+
+An offline browser run added a native queue and a fourth regression expectation without saving either change to QueueLab. The earlier reload discarded both, reported a mismatch despite identical JQL and displayed a passing result for the older policy. At `e4203d3` the same simulated Jira edit preserved the working name, role and all four expectations. The resolver loaded and checked the policy without saving. A different returned JQL and a separate change to the priority metadata each prevented a passing result. No native queue was edited in Cloud.
+
+Two more browser reproductions initially lost the issue link during export and selected the first issue after verifying a second. After the fix, **Add expectation** used the second ID. Exports with one and two linked failures rechecked Jira and retained the confirmed IDs in both the states and the counterexamples. Saved regressions stayed unverified with zero samples. Three separate tests prevented a download after lost access, changed fixture fields and an issue that still matched its refreshed queries but no longer represented the original case. All used local scripted responses.
+
+The full suite passed 97 Vitest cases, five Playwright scenarios, ESLint, type checking and build. The rebuilt portable page passed the offline workflow at 1,440 and 390 CSS pixels.
+
+Forge lint passed and development 2.6.0 deployed to the same demo installation. The reloaded Jira page served the local build's `index-U1PmkSVY.js`. Saved revision 4 showed 28/28 model cases passing, no samples, Jira unverified and no active test issues. No further Cloud fixtures were created.
