@@ -18,9 +18,6 @@ permissions:
     - write:jira-work
     - storage:app
 app:
-  id: ari:cloud:ecosystem::app/${QUEUELAB_APP_ID}
   runtime:
     name: nodejs24.x
-environment:
-  variables:
-    - QUEUELAB_APP_ID
+  id: ari:cloud:ecosystem::app/46484fa4-3adf-4019-8ca4-fd7ae1acfe7d
