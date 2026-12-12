@@ -10,6 +10,7 @@ type Props = {
   submit: (save: boolean) => void;
   discard: () => void;
   dirty: boolean;
+  note: string;
 };
 
 function Membership({ queues, queueId, expected, change, remove }: {
@@ -36,7 +37,7 @@ function Membership({ queues, queueId, expected, change, remove }: {
   );
 }
 
-export function PolicyEditor({ workspace, policy, change, submit, loadType, discard, dirty }: Props) {
+export function PolicyEditor({ workspace, policy, change, submit, loadType, discard, dirty, note }: Props) {
   const { queues, exclusive, targets, regressions, domain } = policy;
   const update = (values: Partial<Policy>) => change({ ...policy, ...values });
   const editQueue = (id: string, values: Partial<Queue>) =>
@@ -141,6 +142,7 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
         </div>)}
       </section>
       <section className="panel stack" id="expectations">
+        {note && <Notice tone="info">{note}</Notice>}
         <div className="row between wrap">
           <h2>Membership expectations</h2>
           <button type="button" onClick={() => update({ targets: [...targets, { when: "", queueId: "", expected: true }] })}>

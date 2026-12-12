@@ -57,3 +57,17 @@ test("reports lost target membership despite coverage by a new queue", async ({ 
   await expect(page.getByText(/Priority support must match/)).toBeVisible();
   await expect(page.getByText("Failed", { exact: true })).toBeVisible();
 });
+
+test("an OTHER expectation excludes labels referenced only outside the scope", async ({ page }) => {
+  await page.getByRole("button", { name: "Policy", exact: true }).click();
+  const scope = page.getByLabel("In-scope requests (JQL)");
+  await scope.fill((await scope.inputValue()) + ' AND (labels != "outside" OR labels IS EMPTY)');
+  await page.getByRole("button", { name: "Check without saving" }).click();
+  await page.getByRole("button", { name: "High priority, OTHER labels, Gap" }).click();
+  await page.getByRole("button", { name: "Add expectation" }).click();
+  const when = page.getByLabel("When JQL").last();
+  await expect(when).toHaveValue(/labels NOT IN \("outside", "vip"\)/i);
+  await when.locator("..").getByLabel("Target queue").selectOption({ label: "General support" });
+  await page.getByRole("button", { name: "Check without saving" }).click();
+  await expect(page.getByRole("button", { name: /High priority, vip labels, Pass/i })).toBeVisible();
+});
