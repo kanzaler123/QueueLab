@@ -1,0 +1,248 @@
+import { describe, expect, it } from "vitest";
+import type { Domain, Fields, Policy, Queue, Truth } from "../contracts";
+import { check, compare, evaluate, referencedLabels, suggest } from "./index";
+
+const domain: Domain = {
+  project: { id: "101", key: "HELP", name: "Help desk" },
+  issueType: { id: "24", name: "服务请求" },
+  priorities: [{ id: "7", name: "High" }, { id: "8", name: "常规" }],
+  includeEmptyPriority: false,
+  complete: true,
+  assumptions: ["Selected project and issue type."],
+};
+const sample: Fields = { projectId: "101", issueTypeId: "24", priorityId: "7", labels: ["Alpha", "b"] };
+
+function policy(a: string, b: string, overrides: Partial<Policy> = {}): Policy {
+  return {
+    id: "test", name: "Support", revision: 1, sourceFingerprint: "", serviceDeskId: "12",
+    domain, scope: "project = HELP", coverage: true, requireFallback: false,
+    queues: [
+      { id: "a", role: "business", kind: "native", name: "A", jql: a },
+      { id: "b", role: "business", kind: "draft", name: "B", jql: b },
+    ],
+    targets: [], regressions: [], exclusive: [], ...overrides,
+  };
+}
+
+describe("JQL membership", () => {
+  it.each<[string, Truth]>([
+    ['"Labels" IN (other, "ALPHA")', true],
+    ['labels != "alpha"', false],
+    ["labels NOT IN (b, c)", false],
+    ["labels NOT IN (x, y)", true],
+    ["labels IS EMPTY", false],
+    ["labels IS NOT EMPTY", true],
+    ["priority = High AND priority = 7", true],
+    ['priority IN ("常规", 7)', true],
+    ["project = help AND project = 101", true],
+    ['type = 24 AND IssueType = "服务请求"', true],
+    ["labels = B OR labels = c AND priority = 8", true],
+    ["(labels = B OR labels = c) AND priority = 8", false],
+    ["labels = 'b' ORDER BY updated DESC, priority ASC", true],
+    ["labels = B OR status = Open", true],
+    ["labels = c AND status = Open", false],
+    ["labels = c OR status = Open", "unknown"],
+    ["labels = b AND status = Open", "unknown"],
+    ["priority = undefinedPriority", "unknown"],
+    ["priority > 7", "unknown"],
+    ["labels IN (alpha, currentUser())", "unknown"],
+    ["NOT (labels = alpha)", "unknown"],
+    ["labels = EMPTY", "unknown"],
+    ["labels IS NULL", "unknown"],
+    ["labels WAS alpha", "unknown"],
+    ["labels = alpha ORDER BY", "unknown"],
+    ["labels = alpha AND", "unknown"],
+    ["labels = alpha unexpected", "unknown"],
+    ["", "unknown"],
+  ])("%s", (jql, expected) => {
+    const result = evaluate(jql, sample, domain);
+    expect(result.match).toBe(expected);
+    expect(result.reasons[0]).toContain(expected === "unknown" ? "Unknown" : expected ? "Match" : "No match");
+  });
+
+  it("keeps missing fields, empty sets, unreferenced labels and literal EMPTY separate", () => {
+    for (const [jql, empty, other] of [
+      ["labels != a", false, true],
+      ["labels NOT IN (a, b)", false, true],
+      ["labels IS NOT EMPTY", false, true],
+      ["labels IS EMPTY", true, false],
+    ] as const) {
+      expect(evaluate(jql, {}, domain).match).toBe("unknown");
+      expect(evaluate(jql, { labels: [] }, domain).match).toBe(empty);
+      expect(evaluate(jql, { labels: [], otherLabel: true }, domain).match).toBe(other);
+    }
+    expect(evaluate('labels = "EMPTY"', { labels: ["empty"] }, domain).match).toBe(true);
+    expect(evaluate("priority IS EMPTY", { priorityId: null }, domain).match).toBe(true);
+    expect(evaluate("priority NOT IN (7, 8)", { priorityId: null }, domain).match).toBe(false);
+    expect(evaluate("priority IS EMPTY", {}, domain).match).toBe("unknown");
+  });
+
+  it("does not guess between two site values with the same name", () => {
+    const ambiguous = { ...domain, priorities: [...domain.priorities, { id: "9", name: "HIGH" }] };
+    expect(evaluate("priority = High", sample, ambiguous).match).toBe("unknown");
+  });
+});
+
+describe("finite model", () => {
+  it("preserves the OTHER-only counterexample and all combinations, including a label named OTHER", () => {
+    for (const a of ["backup", "OTHER"]) {
+      const result = check(policy(`labels IN (${a}, customer)`, "labels IS EMPTY"));
+      expect(result.model).toMatchObject({ status: "FAIL_MODEL", complete: true, totalStates: 16, exploredStates: 16 });
+      expect(result.states).toHaveLength(16);
+      expect(result.witnesses).toHaveLength(2);
+      for (const witness of result.witnesses) {
+        expect(witness.fields).toMatchObject({ labels: [], otherLabel: true });
+        expect(witness.jiraStatus).toBe("NOT_CHECKED");
+      }
+    }
+  });
+
+  it("refines the domain for labels in the scope, targets and candidate", () => {
+    const base = policy("labels = apple", "labels IS EMPTY", { scope: "labels = pear" });
+    const refined = { ...base, targets: [{ queueId: "b", when: "labels = BANANA", expected: true }] };
+    expect(referencedLabels(refined)).toEqual(["apple", "banana", "pear"]);
+    const result = check(refined);
+    expect(result.domainFingerprint).not.toBe(check(base).domainFingerprint);
+    expect(result.states.every(state => state.fields.labels?.includes("pear"))).toBe(true);
+    const diff = compare(refined, "b", "labels = kiwi");
+    expect(diff.before.model.totalStates).toBe(64);
+    expect(diff.before.domainFingerprint).toBe(diff.after.domainFingerprint);
+    expect(diff.before.domainFingerprint).not.toBe(result.domainFingerprint);
+  });
+
+  it("limits overlap checks to explicit groups and keeps fallback distinct from business coverage", () => {
+    const p = policy("labels = a", "labels = b", { requireFallback: true });
+    const fallback: Queue = { id: "f", kind: "draft", name: "All", role: "fallback", jql: "project = HELP" };
+    p.queues.push(fallback, { ...fallback, id: "o", name: "Watch", role: "observer" });
+    const open = check(p);
+    expect(open.witnesses.every(w => w.fallbackOnly && w.violations[0].kind === "coverage")).toBe(true);
+    expect(open.witnesses).toHaveLength(4);
+    const exclusive = check({ ...p, exclusive: [["a", "b"]] });
+    expect(exclusive.witnesses.filter(w => w.violations[0].kind === "overlap")).toHaveLength(4);
+    fallback.jql = "priority = High";
+    expect(check(p).witnesses.filter(w => w.violations.some(v => v.kind === "fallback"))).toHaveLength(8);
+  });
+
+  it("keeps unknowns from creating false gaps or passes", () => {
+    const p = policy("labels = a", "assignee = currentUser()", { exclusive: [["a", "b"]] });
+    const result = check(p);
+    expect(result.model.status).toBe("UNKNOWN");
+    expect(result.witnesses).toHaveLength(0);
+    p.queues[1].role = "observer";
+    const partial = check(p);
+    expect(partial.model.status).toBe("UNKNOWN");
+    expect(partial.witnesses).toHaveLength(4);
+    expect(check({ ...p, scope: "status = open" }).states).toHaveLength(0);
+  });
+
+  it("does not certify missing domain data, invalid obligations, empty scope, cancellation or truncation", () => {
+    const p = policy("priority = 7", "priority != 7");
+    expect(check(p).model.status).toBe("PASS_MODEL");
+    expect(check({ ...p, domain: { ...domain, includeEmptyPriority: true } }).model.status).toBe("FAIL_MODEL");
+    expect(check({ ...p, domain: { ...domain, complete: false } }).model.status).toBe("UNKNOWN");
+    expect(check({ ...p, scope: "priority = 7 AND priority = 8" }).model.status).toBe("UNKNOWN");
+    expect(check({ ...p, exclusive: [["a", "missing"]] }).model.status).toBe("UNKNOWN");
+    const controller = new AbortController();
+    const stopped = check(p, { signal: controller.signal, onProgress: n => { if (n === 2) controller.abort(); } });
+    expect(stopped.model).toMatchObject({ status: "UNKNOWN", complete: false, exploredStates: 2 });
+    const huge = policy(`labels IN (${Array.from({ length: 40 }, (_, i) => "a" + i).join(",")})`, "project = HELP");
+    expect(check(huge, { maxStates: 3 }).model).toMatchObject({
+      status: "UNKNOWN", complete: false, exploredStates: 3, totalStates: 2 ** 42,
+    });
+  });
+});
+
+describe("candidate comparison", () => {
+  it("fills scoped gaps while retaining VIP ownership, order and the original queue", () => {
+    const p = policy("priority = 7 AND labels = vip", "priority != 7 ORDER BY created DESC", {
+      scope: "project = HELP AND (labels IS EMPTY OR labels NOT IN (skip))",
+      exclusive: [["a", "b"]],
+      targets: [
+        { queueId: "a", when: "priority = 7 AND labels = vip", expected: true },
+        { queueId: "b", when: "priority = 7 AND labels = vip", expected: false },
+      ],
+    });
+    const source = check(p);
+    const jql = suggest(p, "b", source.witnesses[0])!;
+    expect(jql).toMatch(/ ORDER BY created DESC$/);
+    const diff = compare(p, "b", jql);
+    expect(diff.safe).toBe(true);
+    expect(diff.after.model.status).toBe("PASS_MODEL");
+    expect(diff.added).toEqual(source.witnesses.map(w => w.fields));
+    expect(diff.removed).toHaveLength(0);
+    expect(diff.resolved).toEqual(source.witnesses);
+    expect(diff.outsideScope).toHaveLength(0);
+    expect(check(p)).toEqual(source);
+  });
+
+  it("rejects scope leaks, including leaks outside the fixed project and issue type", () => {
+    const p = policy("priority = 7", "priority != 7", { scope: "labels IS EMPTY" });
+    const diff = compare(p, "b", "priority != 7 OR labels IS EMPTY");
+    expect(diff.after.model.status).toBe("PASS_MODEL");
+    expect(diff.outsideScope.some(f => f.issueTypeId === "OTHER")).toBe(true);
+    expect(diff.outsideScope.some(f => f.projectId === "OTHER")).toBe(true);
+    expect(diff.safe).toBe(false);
+    const inProject = compare(p, "b", "priority != 7 OR (project = HELP AND type = 24 AND labels IS NOT EMPTY)");
+    expect(inProject.outsideScope.every(f => f.projectId === "101" && f.issueTypeId === "24")).toBe(true);
+    expect(inProject.safe).toBe(false);
+  });
+
+  it("reports newly broken and resolved assertions even when both versions fail on the same state", () => {
+    const p = policy("priority = 7", "priority = 7", {
+      targets: [{ queueId: "b", when: "priority = 8", expected: false }],
+    });
+    const diff = compare(p, "b", "priority = 8");
+    expect(diff.resolved.map(w => w.violations[0].kind)).toEqual(["coverage", "coverage"]);
+    expect(diff.newFailures.map(w => w.violations[0].kind)).toEqual(["target", "target"]);
+    expect(diff.removed).toHaveLength(2);
+    expect(diff.safe).toBe(false);
+    expect(suggest(p, "b", diff.before.witnesses[0])).toBeUndefined();
+  });
+
+  it("removes explicit overlaps only inside U and refuses to remove protected members", () => {
+    const p = policy("labels = vip", "project = HELP", {
+      scope: "priority = 7", exclusive: [["a", "b"]],
+    });
+    const first = check(p).witnesses[0];
+    const candidate = suggest(p, "b", first)!;
+    expect(candidate).toBeTruthy();
+    const diff = compare(p, "b", candidate);
+    expect(diff.safe).toBe(true);
+    expect(diff.removed.every(f => f.priorityId === "7")).toBe(true);
+    p.targets = [{ queueId: "b", when: "labels = vip", expected: true }];
+    expect(suggest(p, "b", first)).toBeUndefined();
+  });
+
+  it("fills fallback and positive targets, removes negative targets, and declines incomplete evidence", () => {
+    const p = policy("priority = 7", "priority != 7");
+    p.queues.push({ id: "f", name: "Fallback", kind: "draft", role: "fallback", jql: "priority = 7" });
+    p.requireFallback = true;
+    const fill = suggest(p, "f", check(p).witnesses[0])!;
+    expect(compare(p, "f", fill).safe).toBe(true);
+    p.requireFallback = false;
+    for (const expected of [true, false]) {
+      p.targets = [{ queueId: "f", expected, when: expected ? "priority = 8" : "priority = 7" }];
+      const jql = suggest(p, "f", check(p).witnesses[0])!;
+      expect(compare(p, "f", jql).safe).toBe(true);
+    }
+    expect(compare(p, "f", "status = Open").safe).toBe(false);
+    expect(compare(p, "f", "priority = 7", { maxStates: 1 }).safe).toBe(false);
+  });
+
+  it.each([
+    "labels IN (x, y)", "labels NOT IN (x, y)", "labels = x", "labels != y",
+    "labels IS EMPTY", "labels IS NOT EMPTY", "(priority = 7 OR labels = x) AND labels != y",
+  ])("preserves the truth table of %s across every generated state", jql => {
+    const p = policy(jql, jql);
+    const original = check(p);
+    for (const state of original.states) {
+      expect(state.matches.a).toEqual(evaluate(jql, state.fields, domain));
+      expect(state.violations.length > 0).toBe(state.matches.a.match === false);
+    }
+    const candidate = suggest(p, "b", original.witnesses[0])!;
+    const diff = compare(p, "b", candidate);
+    expect(diff.safe).toBe(true);
+    expect(diff.added).toEqual(original.witnesses.map(w => w.fields));
+    expect(diff.removed).toHaveLength(0);
+  });
+});
