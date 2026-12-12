@@ -127,19 +127,32 @@ export function App() {
   }
 
   function remember(current: Policy, item: Witness) {
-    const { priorityId, labels } = item.fields;
-    const condition = [
-      priorityId === null ? "priority IS EMPTY" : priorityId && `priority = ${priorityId}`,
-      ...(labels?.map(label => `labels = ${JSON.stringify(label)}`) ?? []),
-      labels && !labels.length && (item.fields.otherLabel ? "labels IS NOT EMPTY" : "labels IS EMPTY"),
-    ].filter(Boolean).join(" AND ");
-    change(item.fixtureId
-      ? { ...current, regressions: [...current.regressions, { issueId: item.fixtureId, expected: true, queueId: "" }] }
-      : { ...current, targets: [...current.targets, { when: condition, expected: true, queueId: "" }] });
-    show("Policy");
-    setMessage(item.fixtureId ? "Choose the expected membership for this test issue."
-      : `Review the new condition for ${priorityName(current.domain, priorityId)} priority, labels ${labelName(item.fields)}. It can also match cases with additional labels. Choose the expected queue before saving.`);
-    requestAnimationFrame(() => document.getElementById("expectations")?.scrollIntoView());
+    start("Preparing the expectation", async ({ signal }) => {
+      const { priorityId, labels, otherLabel } = item.fields;
+      let note = "Choose the expected membership for this test issue.";
+      if (item.fixtureId) {
+        change({ ...current, regressions: [...current.regressions, { issueId: item.fixtureId, expected: true, queueId: "" }] });
+      } else {
+        const otherOnly = otherLabel && !labels?.length;
+        const manual = !labels || priorityId === undefined || (otherOnly && (!run?.model.complete || run.validity !== "CURRENT"));
+        let labelTest = labels?.length ? labels.map(label => `labels = ${JSON.stringify(label)}`).join(" AND ") : "labels IS EMPTY";
+        if (otherOnly && !manual) {
+          const { referencedLabels } = await import("../../../packages/engine");
+          signal.throwIfAborted();
+          const values = referencedLabels(current).map(label => JSON.stringify(label));
+          labelTest = values.length ? `labels NOT IN (${values.join(", ")})` : "labels IS NOT EMPTY";
+        }
+        const priority = priorityId === null ? "priority IS EMPTY" : priorityId && `priority = ${priorityId}`;
+        const when = manual ? "" : [priority, labelTest].filter(Boolean).join(" AND ");
+        change({ ...current, targets: [...current.targets, { when, expected: true, queueId: "" }] });
+        note = manual ? "Some fields or label references are unknown. Enter a condition manually and choose a queue."
+          : `Review the condition for ${priorityName(current.domain, priorityId)} priority, labels ${labelName(item.fields)}. Choose the expected queue before saving.`;
+        if (!manual && labels?.length) note += " This condition also matches requests that carry additional labels.";
+      }
+      show("Policy");
+      setMessage(note);
+      requestAnimationFrame(() => document.getElementById("expectations")?.scrollIntoView());
+    });
   }
 
   return (
@@ -172,7 +185,7 @@ export function App() {
         </header>
         <main className="container stack">
           {error && <Notice tone="danger">{error}</Notice>}
-          {message && <Notice tone="info">{message}</Notice>}
+          {message && page !== "Policy" && <Notice tone="info">{message}</Notice>}
           {workspace && policy ? <>
             <div className="row between wrap heading">
               <div>
@@ -209,7 +222,7 @@ export function App() {
                     onClick={() => useTemplate(policy)}>Use guided drafts</button>}
                 </div>
               </section>)}
-            {page === "Policy" && <PolicyEditor workspace={workspace} policy={policy} change={change} dirty={dirty}
+            {page === "Policy" && <PolicyEditor workspace={workspace} policy={policy} change={change} dirty={dirty} note={message}
               loadType={id => load(id)} submit={save => check(policy, save)} discard={() => change(workspace.policy)} />}
             {page === "Compare" && <Candidate policy={policy} synthetic={synthetic} item={caseItem} start={start}
               stage={(id, jql) => check({ ...policy, queues: policy.queues.map(q => q.id === id ? { ...q, jql } : q) })}
