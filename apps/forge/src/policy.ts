@@ -70,6 +70,7 @@ export async function readContext(jira: JiraClient, store: Storage, projectId: s
     try {
       const meta = await jira.createMeta(projectId, issueType.id);
       domain.priorities = meta.priorities;
+      if (meta.selects) domain.selects = meta.selects;
       domain.complete = meta.priorities.length > 0 && meta.labelsAvailable;
       notices.push(...meta.blockers);
       canCreate = project.permissions.delete && !meta.blockers.length;

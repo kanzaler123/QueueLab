@@ -1,7 +1,7 @@
 import { JastBuilder, type Clause } from "@atlaskit/jql-ast";
-import type { Domain, Evaluation, Fields, Truth } from "../contracts";
+import type { Domain, Evaluation, Fields, SelectField, Truth } from "../contracts";
 
-type Field = "labels" | "priorityId" | "projectId" | "issueTypeId" | "statusId" | "resolutionId";
+type Field = "labels" | "priorityId" | "projectId" | "issueTypeId" | "statusId" | "resolutionId" | "selectIds";
 type Expression = {
   test: (fields: Fields) => Evaluation;
   scopedComplement: string | boolean;
@@ -17,11 +17,11 @@ const aliases = new Map<string, Field>([
   ["type", "issueTypeId"],
 ]);
 
-function resolve(field: Field, value: string, domain: Domain) {
+function resolve(field: Field, value: string, domain: Domain, select?: SelectField) {
   const folded = value.toLowerCase();
   if (field === "labels") return folded;
   if (field === "projectId" && domain.project.key.toLowerCase() === folded) return domain.project.id;
-  const options = field === "projectId" ? [domain.project]
+  const options = select ? select.options : field === "projectId" ? [domain.project]
     : field === "issueTypeId" ? domain.issueTypes ?? [domain.issueType]
     : field === "statusId" ? domain.statuses ?? [] : domain.priorities;
   const matches = options.filter(option => option.id === value || option.name.toLowerCase() === folded);
@@ -50,6 +50,7 @@ function combine(children: Expression[], and: boolean): Expression {
 export function compile(jql: string, domain: Domain) {
   const labels = new Set<string>();
   const fieldsUsed = new Set<Field>();
+  const selectIds = new Set<string>();
   const issueTypes = new Set<string>();
   const unsupported: string[] = [];
   let where = "";
@@ -68,11 +69,14 @@ export function compile(jql: string, domain: Domain) {
 
     const { field, operator, operand } = clause;
     const source = clause.position ? jql.slice(...clause.position) : jql;
-    const key = aliases.get(field.value.toLowerCase());
+    const name = field.value.toLowerCase();
+    const select = domain.selects?.find(item => `cf[${item.id}]` === name && name === field.text.toLowerCase());
+    const key = select ? "selectIds" : aliases.get(name);
     if (!key || field.properties?.length) return unknown(`${field.text} is outside the model.`);
     if (!operator || !operand || clause.predicates.length) return unknown(`Unsupported clause · ${source}`);
     if (key === "statusId" && !domain.statuses?.length) return unknown("Status metadata is unavailable.");
     fieldsUsed.add(key);
+    if (select) selectIds.add(select.id);
     const op = operator.value;
     const unresolved = key === "resolutionId" && (op === "=" || op === "!=") &&
       operand.operandType === "value" && operand.value.toLowerCase() === "unresolved";
@@ -96,7 +100,7 @@ export function compile(jql: string, domain: Domain) {
           return unknown(`Expected literal values · ${source}`);
         }
         if (key === "labels" && /\s/.test(entry.value)) return unknown(`A label cannot contain spaces · ${entry.text}`);
-        const id = resolve(key, entry.value, domain);
+        const id = resolve(key, entry.value, domain, select);
         if (!id) return unknown(`Unresolved or ambiguous ${field.text} value · ${entry.text}`);
         if (key === "labels") labels.add(id);
         if (key === "issueTypeId") issueTypes.add(id);
@@ -109,7 +113,7 @@ export function compile(jql: string, domain: Domain) {
 
     return {
       test(fields) {
-        const actual = fields[key];
+        const actual = key === "selectIds" ? fields.selectIds?.[select!.id] : fields[key];
         if (actual === undefined) return { match: "unknown", reasons: [`Unknown · ${field.text} was not read.`] };
         const isList = Array.isArray(actual);
         const empty = isList ? actual.length === 0 && !fields.otherLabel : actual === null;
@@ -138,7 +142,7 @@ export function compile(jql: string, domain: Domain) {
   } catch {
     expression = unknown("The JQL expression could not be parsed.");
   }
-  return { ...expression, where, order, labels: [...labels], fieldsUsed, issueTypes, unsupported };
+  return { ...expression, where, order, labels: [...labels], fieldsUsed, selectIds, issueTypes, unsupported };
 }
 
 export function evaluate(jql: string, fields: Fields, domain: Domain): Evaluation {

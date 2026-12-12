@@ -1,5 +1,5 @@
 import { fingerprint, type History, type JiraStatus, type Policy } from "../../../packages/contracts";
-import { evaluate } from "../../../packages/engine";
+import { evaluate, referencedSelects } from "../../../packages/engine";
 import type { JiraClient } from "../../../packages/jira";
 import { regressionIds, requireInput } from "./policy";
 
@@ -19,11 +19,12 @@ export async function observe(jira: JiraClient, policy: Policy, candidate?: { qu
     diagnostics.push("No real regression issues selected. Membership has not been verified.");
     return result;
   }
-  const issues = await jira.issues(projectId, ids);
+  const selects = referencedSelects(policy, candidate?.jql);
+  const issues = await jira.issues(projectId, ids, selects);
   requireInput(issues.every(i => i.fields.issueTypeId === policy.domain.issueType.id),
     "A regression issue is outside the selected issue type.");
   const { matches, status } = await jira.stableMatch(projectId, ids, queries);
-  const changed = fingerprint(issues) !== fingerprint(await jira.issues(projectId, ids));
+  const changed = fingerprint(issues) !== fingerprint(await jira.issues(projectId, ids, selects));
   if (status === "PENDING_INDEX" || changed) {
     history.status = "PARTIAL";
     diagnostics.push("Issue fields or search results have not settled. Check again.");

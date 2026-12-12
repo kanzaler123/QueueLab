@@ -151,7 +151,9 @@ export function App() {
           labelTest = values.length ? `labels NOT IN (${values.join(", ")})` : "labels IS NOT EMPTY";
         }
         const priority = priorityId === null ? "priority IS EMPTY" : priorityId && `priority = ${priorityId}`;
-        const when = manual ? "" : [priority, labelTest, statusId && `status = ${statusId}`,
+        const selectors = Object.entries(item.fields.selectIds ?? {}).map(([id, value]) =>
+          `cf[${id}] ${value === null ? "IS EMPTY" : "= " + value}`);
+        const when = manual ? "" : [priority, labelTest, ...selectors, statusId && `status = ${statusId}`,
           resolutionId !== undefined && `resolution IS ${resolutionId === null ? "" : "NOT "}EMPTY`].filter(Boolean).join(" AND ");
         change({ ...current, targets: [...current.targets, { when, expected: true, queueId: "" }] });
         note = manual ? "Some fields or label references are unknown. Enter a condition manually and choose a queue."

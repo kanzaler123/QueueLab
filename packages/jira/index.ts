@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { route, type Route } from "@forge/api";
-import type { Fields, Issue, Option, Queue } from "../contracts";
+import type { Fields, Issue, Option, Queue, SelectField } from "../contracts";
 import { complete, JiraError, JiraHttp, numeric, valid, wait } from "./http";
 
 export { JiraError };
@@ -45,7 +45,8 @@ type MetaField = {
   required: boolean;
   hasDefaultValue: boolean;
   operations: string[];
-  allowedValues?: Option[];
+  schema?: { type: string; custom?: string; customId?: number };
+  allowedValues?: (Option & { value?: string; disabled?: boolean })[];
 };
 type RawIssue = {
   id: string;
@@ -59,6 +60,7 @@ type RawIssue = {
     priority?: { id: string } | null;
     creator?: { accountId: string };
     summary?: string;
+    [key: `customfield_${string}`]: { id: string } | null | undefined;
   };
 };
 
@@ -71,7 +73,7 @@ function option(value: Option): Option {
   return { id: value.id, name: value.name };
 }
 
-function readIssue(projectId: string, raw: RawIssue): Issue {
+function readIssue(projectId: string, raw: RawIssue, selects: SelectField[] = []): Issue {
   complete(numeric(raw?.id) && hasText(raw.key) && numeric(raw.fields?.project?.id));
   if (raw.fields.project.id !== projectId) throw new JiraError("DENIED", "Issue is outside this project.");
   const { issuetype, labels, priority, status, resolution } = raw.fields;
@@ -83,6 +85,12 @@ function readIssue(projectId: string, raw: RawIssue): Issue {
   if (strings(labels)) fields.labels = labels;
   if (priority === null) fields.priorityId = null;
   else if (numeric(priority?.id)) fields.priorityId = priority.id;
+  for (const field of selects) {
+    const value = raw.fields[`customfield_${field.id}`];
+    if (value === null || (value && field.options.some(option => option.id === value.id))) {
+      (fields.selectIds ??= {})[field.id] = value?.id ?? null;
+    }
+  }
   return { id: raw.id, key: raw.key, fields };
 }
 
@@ -219,7 +227,19 @@ export class JiraClient extends JiraHttp {
     const priorities = Array.isArray(values) ? values.map(option) : [];
     complete(new Set(priorities.map(p => p.id)).size === priorities.length);
     if (!priorities.length) blockers.push("No allowed priority values in Jira create metadata.");
-    return { priorities, blockers, labelsRequired: fields.get("labels")?.required === true,
+    const selects: SelectField[] = [];
+    for (const field of fields.values()) {
+      const id = String(field.schema?.customId);
+      if (field.schema?.type !== "option" || field.schema.custom !== "com.atlassian.jira.plugin.system.customfieldtypes:select"
+        || !numeric(id) || field.fieldId !== `customfield_${id}` || !hasText(field.name)
+        || !Array.isArray(field.allowedValues) || !field.allowedValues.length) continue;
+      const options = field.allowedValues.flatMap(item =>
+        numeric(item?.id) && hasText(item.value) && !item.disabled ? [{ id: item.id, name: item.value }] : []);
+      if (options.length === field.allowedValues.length && new Set(options.map(item => item.id)).size === options.length) {
+        selects.push({ id, name: field.name, options });
+      }
+    }
+    return { priorities, ...(selects.length ? { selects } : {}), blockers, labelsRequired: fields.get("labels")?.required === true,
       labelsAvailable: fields.has("labels") };
   }
 
@@ -237,25 +257,27 @@ export class JiraClient extends JiraHttp {
     return [...priorities.values()];
   }
 
-  async issue(projectId: string, id: string): Promise<Issue> {
+  async issue(projectId: string, id: string, selects: SelectField[] = []): Promise<Issue> {
     valid(numeric(projectId) && numeric(id), "Invalid project or issue ID.");
-    const raw = await this.request<RawIssue>(route`/rest/api/3/issue/${id}?fields=${issueFields.join(",")}`);
+    const fields = [...issueFields, ...selects.map(field => `customfield_${field.id}`)];
+    const raw = await this.request<RawIssue>(route`/rest/api/3/issue/${id}?fields=${fields.join(",")}`);
     complete(raw.id === id);
-    return readIssue(projectId, raw);
+    return readIssue(projectId, raw, selects);
   }
 
-  async issues(projectId: string, ids: string[]): Promise<Issue[]> {
+  async issues(projectId: string, ids: string[], selects: SelectField[] = []): Promise<Issue[]> {
     valid(numeric(projectId) && ids.every(numeric) && new Set(ids).size === ids.length, "Invalid issue IDs.");
-    if (ids.length === 1) return [await this.issue(projectId, ids[0])];
+    if (ids.length === 1) return [await this.issue(projectId, ids[0], selects)];
+    const fields = [...issueFields, ...selects.map(field => `customfield_${field.id}`)];
     const found: Issue[] = [];
     for (let i = 0; i < ids.length; i += 100) {
       const issueIdsOrKeys = ids.slice(i, i + 100);
       const page = await this.request<{ issueErrors?: unknown[]; issues: RawIssue[] }>(
-        route`/rest/api/3/issue/bulkfetch`, { issueIdsOrKeys, fields: issueFields },
+        route`/rest/api/3/issue/bulkfetch`, { issueIdsOrKeys, fields },
       );
       if (page.issueErrors?.length) throw new JiraError("DENIED", "Some issues could not be read.");
       complete(Array.isArray(page.issues) && page.issues.length === issueIdsOrKeys.length);
-      const byId = new Map(page.issues.map(row => [row.id, readIssue(projectId, row)]));
+      const byId = new Map(page.issues.map(row => [row.id, readIssue(projectId, row, selects)]));
       for (const id of issueIdsOrKeys) {
         const issue = byId.get(id);
         complete(issue);

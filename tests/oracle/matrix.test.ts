@@ -20,6 +20,18 @@ const issues: Issue[] = [
 ];
 
 describe("Oracle contract on scripted responses (no live Jira)", () => {
+  it("probes only referenced single-select fields and never writes them in a fixture", () => {
+    const selects = [{ id: "44", name: "Impact", options: [{ id: "101", name: "Local" }, { id: "102", name: "Wide" }] }];
+    const scoped = { ...policy, domain: { ...policy.domain, selects } };
+    expect(queriesFor(scoped)).toHaveLength(queriesFor(policy).length);
+    const changed = { ...scoped, scope: "cf[44] IS NOT EMPTY" };
+    const issue = { ...issues[0], fields: { ...issues[0].fields, selectIds: { 44: "102" } } };
+    const probes = queriesFor(changed, [issue]).filter(q => q.name.startsWith("Probe") && q.jql.startsWith("cf["));
+    expect(probes).toHaveLength(7);
+    expect(probes.map(q => q.jql)).toContain('cf[44] = "Wide"');
+    expect(() => casesFor(changed, check(changed).witnesses[0].fields)).toThrow(/single-select/);
+  });
+
   it("builds both complete powersets and literal case probes without extra labels", () => {
     const cases = casesFor(policy);
     expect(cases).toHaveLength(20);

@@ -24,6 +24,39 @@ function policy(a: string, b: string, overrides: Partial<Policy> = {}): Policy {
   };
 }
 
+describe("Single-select field context", () => {
+  const field = { id: "42", name: "Urgency", options: [{ id: "5", name: "High" }, { id: "6", name: "Medium" }] };
+  const scoped = { ...domain, selects: [field] };
+
+  it("resolves explicit field IDs, distinguishes missing values and excludes empty from negatives", () => {
+    const medium = { ...sample, selectIds: { 42: "6" } };
+    const empty = { ...sample, selectIds: { 42: null } };
+    expect(evaluate('cf[42] IN ("medium", 5) AND cf[42] != 5', medium, scoped).match).toBe(true);
+    expect(evaluate("cf[42] NOT IN (5)", empty, scoped).match).toBe(false);
+    expect(evaluate("cf[42] IS EMPTY", empty, scoped).match).toBe(true);
+    expect(evaluate("cf[42] IS EMPTY", sample, scoped).match).toBe("unknown");
+    expect(evaluate("cf[42] = 6", medium, domain).match).toBe("unknown");
+    expect(evaluate("cf[42] = 8", medium, scoped).match).toBe("unknown");
+    expect(evaluate("Urgency = Medium", medium, scoped).match).toBe("unknown");
+  });
+
+  it("checks every option and empty, and protects options outside the context during repairs", () => {
+    const p = policy("cf[42] = 5", "cf[42] != 5", { domain: scoped });
+    const result = check(p);
+    expect(result.model).toMatchObject({ status: "FAIL_MODEL", totalStates: 12 });
+    expect(result.witnesses).toHaveLength(4);
+    const witness = result.witnesses[0];
+    expect(witness.fields.selectIds).toEqual({ 42: null });
+    expect(representsCase(witness.fields, { ...witness.fields, selectIds: { 42: "6" } }, [])).toBe(false);
+    const jql = suggest(p, "b", witness)!;
+    expect(compare(p, "b", jql)).toMatchObject({ safe: true, outsideScope: [] });
+    const risk = compare(p, "b", "cf[42] = 6 OR cf[42] IS EMPTY");
+    expect(risk.after.model.status).toBe("PASS_MODEL");
+    expect(risk.safe).toBe(false);
+    expect(risk.outsideScope.some(f => f.selectIds?.["42"] === "OTHER")).toBe(true);
+  });
+});
+
 describe("JQL membership", () => {
   it.each<[string, Truth]>([
     ['"Labels" IN (other, "ALPHA")', true],

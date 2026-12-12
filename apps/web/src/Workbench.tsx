@@ -83,7 +83,8 @@ function Matrix({ run, domain, selected, select }: {
   const columns = new Set<string | null | undefined>();
   for (const state of run.states) {
     if (failOnly && !state.violations.length) continue;
-    const key = JSON.stringify([state.fields.labels, !!state.fields.otherLabel, state.fields.statusId, state.fields.resolutionId]);
+    const key = JSON.stringify([state.fields.labels, !!state.fields.otherLabel, state.fields.statusId,
+      state.fields.resolutionId, state.fields.selectIds]);
     if (!groups.has(key)) groups.set(key, new Map());
     groups.get(key)!.set(state.fields.priorityId, state);
     columns.add(state.fields.priorityId);

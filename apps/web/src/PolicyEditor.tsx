@@ -73,6 +73,9 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
           <summary>Model inputs for {domain.project.key}</summary>
           <p>Priorities · {domain.priorities.map(p => p.name).join(", ") || "Unavailable"}
             {domain.includeEmptyPriority && ", Empty"}</p>
+          {domain.selects?.map(field => <p key={field.id}>
+            {field.name} · <code>cf[{field.id}]</code> · {field.options.map(option => option.name).join(", ")}, Empty
+          </p>)}
           {domain.assumptions.map((value, i) => <p key={i}>{value}</p>)}
           {!domain.complete && <Notice tone="warning">Some field values could not be read.</Notice>}
         </details>

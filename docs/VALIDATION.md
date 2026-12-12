@@ -54,3 +54,25 @@ Running Jira checks on the Critical / OTHER witness identified an actual matchin
 The three native queues also agreed with Jira's queue API. The 20 unknowns are all local predictions for Assigned to me, which uses `currentUser()`. Jira returned zero for that query in this session. The whole mixed matrix stayed unverified. No error or missing cell was treated as a match.
 
 The editor's sticky controls could cover import controls in the JSM frame. A click intended for Include saved the already checked candidate as revision 3. The saved version contained three drafts and no imported queues. The save buttons now follow the form in normal flow. Saving also reads the policy back, refreshes notices and compares the saved and returned fingerprints before checking.
+
+## 2026-12-13 · Single-select investigation and local limits
+
+Before enabling single-select predicates, the test project returned 26 of 26 create fields, including three standard single-select fields with four options each. Read-only Jira checks on the original batch found Medium urgency for all 20 and empty Impact and Pending reason. Urgency by ID, name and lower-case name matched all 20. NOT IN excluding two other options matched all 20. Excluding the current value matched zero. An empty Impact matched neither equality nor exclusion, including NOT IN. No issue was updated. The project did not provide a positive component or multi-select case.
+
+The updated local build passed 92 tests, five Chromium scenarios, type checking and ESLint. Development 2.2.0 passed Forge lint, deployed and was reported up to date on the same demo installation.
+
+The following local measurements used the original seven-priority guided model with the two membership targets, exclusive business pair and fallback. The larger inputs added one observer with `labels IN (extra0, …)` and distinct literals. Run `check(policy)` four times to warm up, then time 25 synchronous calls with `performance.now()`. Sort in ascending order and take the 13th and 24th readings. Node 24.18.0 on Windows x64, bundled engine 0.3.0, no browser, Forge or network latency.
+
+| Additional labels | Bound | Explored | Result | Median | p95 |
+| ---: | ---: | ---: | --- | ---: | ---: |
+| 0 | 28 | 28 | FAIL_MODEL | 0.95 ms | 1.29 ms |
+| 6 | 1,792 | 1,792 | FAIL_MODEL | 7.99 ms | 9.51 ms |
+| 7 | 3,584 | 2,048 | UNKNOWN | 7.03 ms | 8.48 ms |
+
+These are observations for one policy on one machine. A truncated scan can finish faster while providing less evidence.
+
+## 2026-12-13 · Independent four-queue edit
+
+In the 2.2.0 JSM page, a temporary fourth business draft took Critical VIP cases with empty Impact and Medium or empty Urgency. The Priority support draft kept the remaining VIP cases. Neither the two original targets nor the fallback changed. The edit ran with **Check without saving**.
+
+The model checked 7 priorities × 4 label classes × 5 Urgency values × 5 Impact values. Four of 700 states failed the positive membership target. The protected VIP issue also failed its saved expectation. At Dec 12 19:52:25 UTC the new export contained 70 queries × 20 issues. All 1,400 predictions agreed with Jira. All 20 issues had business coverage, but all four VIP issues entered Urgency review instead of Priority support. The export matched the original IDs, base fields and native fingerprint. A fresh tab still showed the saved three drafts and 28/28 passing cases.

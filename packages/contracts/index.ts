@@ -11,11 +11,13 @@ export function fingerprint(value: unknown): string {
 }
 
 export type Option = { id: string; name: string };
+export type SelectField = Option & { options: Option[] };
 export type Domain = {
   project: Option & { key: string };
   issueType: Option;
   issueTypes?: Option[];
   statuses?: Option[];
+  selects?: SelectField[];
   priorities: Option[];
   includeEmptyPriority: boolean;
   complete: boolean;
@@ -27,6 +29,7 @@ export type Fields = {
   issueTypeId?: string;
   statusId?: string;
   resolutionId?: string | null;
+  selectIds?: Record<string, string | null>;
   priorityId?: string | null;
   labels?: string[];
   otherLabel?: boolean;

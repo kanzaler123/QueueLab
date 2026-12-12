@@ -45,10 +45,22 @@ export function referencedLabels(policy: Policy): string[] {
   return [...new Set(prepare(policy).labels)].sort();
 }
 
+function usedSelects(domain: Policy["domain"], queries: Plan["queries"]) {
+  return domain.selects?.filter(field => queries.some(query => query.selectIds.has(field.id))) ?? [];
+}
+
+export function referencedSelects(policy: Policy, candidate?: string) {
+  if (!policy.domain.selects?.length) return [];
+  const { queries } = prepare(policy);
+  if (candidate) queries.push(compile(candidate, policy.domain));
+  return usedSelects(policy.domain, queries);
+}
+
 export function representsCase(model: Fields, issue: Fields, referenced: string[]) {
   if (!model.labels || !issue.labels || !issue.priorityId || model.priorityId !== issue.priorityId ||
     model.projectId !== issue.projectId || model.issueTypeId !== issue.issueTypeId) return false;
   if (model.statusId !== undefined && model.statusId !== issue.statusId) return false;
+  if (Object.entries(model.selectIds ?? {}).some(([id, value]) => issue.selectIds?.[id] !== value)) return false;
   if (model.resolutionId !== undefined && (issue.resolutionId === undefined ||
     (model.resolutionId === null) !== (issue.resolutionId === null))) return false;
   const actual = new Set(issue.labels.map(label => label.toLowerCase()));
@@ -101,17 +113,20 @@ function scan(plans: Plan[], options: EngineOptions, visit?: (fields: Fields, st
   const queries = plans.flatMap(plan => plan.queries);
   const statuses = queries.some(q => q.fieldsUsed.has("statusId")) ? domain.statuses ?? [] : [];
   const resolutions = queries.some(q => q.fieldsUsed.has("resolutionId"));
-  const width = priorities.length * (statuses.length || 1) * (resolutions ? 2 : 1);
+  const selects = usedSelects(domain, queries);
+  const baseWidth = priorities.length * (statuses.length || 1) * (resolutions ? 2 : 1);
+  const width = selects.reduce((total, field) => total * (field.options.length + 1), baseWidth);
   const size = width ? width * 2 ** (labels.length + 1) : 0;
   const totalStates = Number.isSafeInteger(size) ? size : Number.MAX_SAFE_INTEGER;
   const maxStates = options.maxStates ?? 2048;
   const limit = Number.isSafeInteger(maxStates) ? Math.min(maxStates, totalStates) : 0;
-  const domainFingerprint = fingerprint({ domain, labels, statuses, resolutions });
+  const domainFingerprint = fingerprint({ domain, labels, statuses, resolutions, selects });
   const results: Analysis[] = plans.map(plan => ({
     domainFingerprint, witnesses: [], states: [],
     model: {
       status: "UNKNOWN", complete: false, exploredStates: 0, totalStates,
       assumptions: [...domain.assumptions, "Label matching ignores case. OTHER means one or more unreferenced labels.",
+        ...(selects.length ? ["Single-select fields use the available options plus empty. Historical options may differ."] : []),
         ...(statuses.length || resolutions ? ["Status and resolution combinations may be unreachable in the actual workflow."] : [])],
       unsupported: [...plan.unsupported],
     },
@@ -121,9 +136,17 @@ function scan(plans: Plan[], options: EngineOptions, visit?: (fields: Fields, st
   while (explored < limit && !options.signal?.aborted) {
     const mask = Math.floor(explored / width);
     const workflow = Math.floor(explored / priorities.length);
+    let slot = Math.floor(explored / baseWidth);
+    const selectIds: Record<string, string | null> = {};
+    for (const field of selects) {
+      const count = field.options.length + 1;
+      selectIds[field.id] = field.options[slot % count]?.id ?? null;
+      slot = Math.floor(slot / count);
+    }
     const fields: Fields = {
       projectId: domain.project.id,
       issueTypeId: domain.issueType.id,
+      ...(selects.length ? { selectIds } : {}),
       ...(statuses.length ? { statusId: statuses[workflow % statuses.length].id } : {}),
       ...(resolutions ? { resolutionId: Math.floor(workflow / (statuses.length || 1)) % 2 ? "RESOLVED" : null } : {}),
       priorityId: priorities[explored % priorities.length],
@@ -137,7 +160,7 @@ function scan(plans: Plan[], options: EngineOptions, visit?: (fields: Fields, st
       if (state.violations.length) results[i].witnesses.push(state);
       return state;
     }) : [];
-    if (inScope !== "unknown") visit?.(fields, states);
+    if (inScope !== "unknown" && (!selects.length || size <= limit)) visit?.(fields, states);
     explored++;
     options.onProgress?.(explored, totalStates);
   }
@@ -212,6 +235,14 @@ export function compare(policy: Policy, queueId: string, jql: string, options: E
         probes.push(outside);
       }
     }
+    for (const [id, value] of Object.entries(fields.selectIds ?? {})) {
+      if (value !== null) continue;
+      for (const probe of [...probes]) {
+        const outside = { ...probe, selectIds: { ...probe.selectIds, [id]: "OTHER" } };
+        inspectOutside(outside);
+        probes.push(outside);
+      }
+    }
     for (const probe of probes) {
       inspectOutside({ ...probe, projectId });
       for (const issueTypeId of otherTypes) {
@@ -246,13 +277,18 @@ export function suggest(policy: Policy, queueId: string, witness: Witness): stri
   ], false);
   const statusGuard = domain.statuses?.length && plan.queries.some(q => q.fieldsUsed.has("statusId"))
     ? `status ${add ? "" : "NOT "}IN (${domain.statuses.map(s => s.id).join(", ")})` : add;
+  const selectGuards = usedSelects(domain, plan.queries).map(field => {
+    const key = `cf[${field.id}]`;
+    const ids = field.options.map(option => option.id).join(", ");
+    return add ? `(${key} IN (${ids}) OR ${key} IS EMPTY)` : `${key} NOT IN (${ids})`;
+  });
   let body: string;
   if (add) {
     const block = new Set(policy.exclusive.filter(group => group.includes(queueId)).flat());
     if (violation.kind !== "target") violation.queueIds.forEach(id => block.add(id));
     block.delete(queueId);
     const branch = joinConditions([
-      `project = ${project}`, `issuetype = ${type}`, priorityGuard, statusGuard,
+      `project = ${project}`, `issuetype = ${type}`, priorityGuard, statusGuard, ...selectGuards,
       plan.scope.scopedComplement === false || `(${plan.scope.where})`,
       ...plan.queues.filter(q => block.has(q.id)).map(q => q.scopedComplement),
       ...plan.targets.filter(t => t.queueId === queueId && !t.expected).map(t => t.scopedComplement),
@@ -265,7 +301,7 @@ export function suggest(policy: Policy, queueId: string, witness: Witness): stri
     const keep = other?.scopedComplement ?? target?.scopedComplement;
     if (keep === undefined) return;
     const branch = joinConditions([
-      `project != ${project}`, `issuetype != ${type}`, priorityGuard, statusGuard, plan.scope.scopedComplement, keep,
+      `project != ${project}`, `issuetype != ${type}`, priorityGuard, statusGuard, ...selectGuards, plan.scope.scopedComplement, keep,
       ...plan.targets.filter(t => t.queueId === queueId && t.expected).map(t => `(${t.where})`),
     ], false);
     if (typeof branch !== "string") return;

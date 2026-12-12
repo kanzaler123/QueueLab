@@ -1,2 +1,2 @@
 export { evaluate } from "./jql";
-export { check, compare, referencedLabels, representsCase, suggest } from "./model";
+export { check, compare, referencedLabels, referencedSelects, representsCase, suggest } from "./model";

@@ -61,7 +61,12 @@ export function labelName(fields: Fields) {
 export function workflowName(domain: Domain, fields: Fields) {
   const status = domain.statuses?.find(s => s.id === fields.statusId)?.name ?? fields.statusId;
   const resolution = fields.resolutionId === undefined ? "" : fields.resolutionId === null ? "Unresolved" : "Resolved";
-  return [status, resolution].filter(Boolean).join(" · ");
+  const selects = Object.entries(fields.selectIds ?? {}).map(([id, value]) => {
+    const field = domain.selects?.find(item => item.id === id);
+    const option = value === null ? "Empty" : field?.options.find(item => item.id === value)?.name ?? value;
+    return `${field?.name ?? "cf[" + id + "]"} · ${option}`;
+  });
+  return [status, resolution, ...selects].filter(Boolean).join(" · ");
 }
 
 export function JiraBadge({ status }: { status: JiraStatus }) {

@@ -1,7 +1,7 @@
 import { fingerprint, type Fields, type FixtureCase, type Issue, type OracleReport, type Policy } from "../../../packages/contracts";
 import { projectScope } from "../../../packages/contracts/template";
 import { engineVersion } from "../../../packages/contracts/run";
-import { check, evaluate, referencedLabels } from "../../../packages/engine";
+import { check, evaluate, referencedLabels, referencedSelects } from "../../../packages/engine";
 import type { JiraClient, JiraMatch } from "../../../packages/jira";
 
 const quoted = (s: string) => JSON.stringify(s);
@@ -12,6 +12,7 @@ export function casesFor(policy: Policy, fields?: Fields): FixtureCase[] {
     if (fields.statusId !== undefined || fields.resolutionId !== undefined) {
       throw new Error("Use an existing issue to check a workflow state. Creation cannot set status or resolution.");
     }
+    if (fields.selectIds) throw new Error("Use an existing issue to check single-select fields.");
     if (!priorityId || !labels || !check(policy).witnesses.some(w => fingerprint(w.fields) === fingerprint(fields))) {
       throw new Error("Select a current model witness with a creatable priority.");
     }
@@ -61,6 +62,14 @@ export function queriesFor(policy: Policy, issues: Issue[] = []) {
       `status = ${current.id}`, `status = ${quoted(current.name)}`, `status != ${current.id}`,
       `status IN (${values})`, `status NOT IN (${values})`, "status IS EMPTY", "status IS NOT EMPTY");
   }
+  for (const field of referencedSelects(policy)) {
+    const key = `cf[${field.id}]`;
+    const current = field.options.find(o => issues.some(issue => issue.fields.selectIds?.[field.id] === o.id)) ?? field.options[0];
+    const other = field.options.find(o => o.id !== current.id);
+    const values = other ? `${current.id}, ${other.id}` : current.id;
+    queries.push(`${key} = ${current.id}`, `${key} = ${quoted(current.name)}`, `${key} != ${current.id}`,
+      `${key} IN (${values})`, `${key} NOT IN (${values})`, `${key} IS EMPTY`, `${key} IS NOT EMPTY`);
+  }
   return [
     ...queries.map((jql, i) => ({ name: `Probe ${i + 1}`, jql })),
     { name: "Scope", jql: policy.scope },
@@ -106,7 +115,8 @@ export function matrix(policy: Policy, issues: Issue[], matches: JiraMatch[], pe
 export async function runOracle(jira: JiraClient, policy: Policy, ids: string[], expected: Map<string, FixtureCase>) {
   const projectId = policy.domain.project.id;
   if (!ids.length || ids.length > 50) throw new Error("Select 1 to 50 distinct issue IDs.");
-  const issues = await jira.issues(projectId, ids);
+  const selects = referencedSelects(policy);
+  const issues = await jira.issues(projectId, ids, selects);
   const diagnostics: string[] = [];
   for (const { fields, id } of issues) {
     if (fields.issueTypeId !== policy.domain.issueType.id) throw new Error("Select issues of the current issue type.");
@@ -127,7 +137,7 @@ export async function runOracle(jira: JiraClient, policy: Policy, ids: string[],
       }
     }
   }
-  const changed = fingerprint(issues) !== fingerprint(await jira.issues(projectId, ids));
+  const changed = fingerprint(issues) !== fingerprint(await jira.issues(projectId, ids, selects));
   if (changed) diagnostics.push("Issue fields changed during comparison. Rerun after indexing.");
   return matrix(policy, issues, matches, status !== "STABLE" || changed, diagnostics);
 }

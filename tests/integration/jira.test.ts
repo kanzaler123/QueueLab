@@ -42,6 +42,28 @@ const fields = ["summary", "labels", "priority"].map(fieldId => ({
 const metadata = { fields, startAt: 0, total: fields.length };
 
 describe("Jira caller and scope", () => {
+  it("reads only requested single-select values and rejects incomplete option contexts", async () => {
+    const select = { fieldId: "customfield_50", name: "Size", required: false, operations: ["set"],
+      schema: { type: "option", custom: "com.atlassian.jira.plugin.system.customfieldtypes:select", customId: 50 },
+      allowedValues: [{ id: "55", value: "Small" }] };
+    const bad = { ...select, fieldId: "customfield_51", schema: { ...select.schema, customId: 51 },
+      allowedValues: [...select.allowedValues, { id: "57", disabled: true, value: "Obsolete" }] };
+    const value = (id: string, option: string | null) => ({
+      ...issue(id), fields: { ...issue(id).fields, customfield_50: option && { id: option } },
+    });
+    const { client, calls } = scripted(
+      { startAt: 0, total: fields.length + 2, fields: [...fields, select, bad] },
+      { issues: [value("1", "55"), value("2", null), value("3", "999"), issue("4")] }, value("1", "55"),
+    );
+    const { selects } = await client.createMeta("37", "3");
+    expect(selects).toEqual([{ id: "50", name: "Size", options: [{ id: "55", name: "Small" }] }]);
+    const read = await client.issues("37", ["1", "2", "3", "4"], selects);
+    expect(read.map(i => i.fields.selectIds)).toEqual([{ 50: "55" }, { 50: null }, undefined, undefined]);
+    expect(calls[1].body).toMatchObject({ fields: expect.arrayContaining(["customfield_50"]) });
+    expect((await client.issue("37", "1")).fields.selectIds).toBeUndefined();
+    expect(calls[2].path).not.toContain("customfield_50");
+  });
+
   it("uses the invoking user, finds the correct desk and paginates its queues without Create permission", async () => {
     const second = { ...queue, id: "7", jql: "priority = 4" };
     const { calls, send } = scripted(

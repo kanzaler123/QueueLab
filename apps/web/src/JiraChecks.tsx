@@ -152,7 +152,7 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
             <p>{priorityName(domain, selected.fields.priorityId)} priority · Labels {labelName(selected.fields)}</p>
           </div>
           {workflowName(domain, selected.fields)
-            ? <p>{workflowName(domain, selected.fields)} · Check an existing issue in this workflow state.</p>
+            ? <p>{workflowName(domain, selected.fields)} · Check an existing issue with these values.</p>
             : <button disabled={!workspace.canCreate} onClick={() => plan(true)}>Preview this case</button>}
         </div>}
         <div className="row between wrap">
