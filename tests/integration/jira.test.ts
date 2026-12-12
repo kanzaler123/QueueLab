@@ -1,0 +1,286 @@
+import { describe, expect, it, vi } from "vitest";
+import type { RequestProductMethod } from "@forge/api";
+import type { Queue } from "../../packages/contracts";
+import { JiraClient, type FixtureInput, type FixtureLedger, type FixtureRecord } from "../../packages/jira";
+
+const asUser = vi.hoisted(() => vi.fn());
+vi.mock("@forge/api", async importOriginal => ({
+  ...await importOriginal<typeof import("@forge/api")>(), asUser,
+}));
+
+const response = (data: unknown, status = 200, headers?: HeadersInit) =>
+  new Response(status === 204 ? null : JSON.stringify(data), { status, headers });
+
+function scripted(...replies: unknown[]) {
+  const calls: { path: string; method?: string; body?: unknown }[] = [];
+  const send: RequestProductMethod = async (route, init) => {
+    calls.push({ path: route.value, method: init?.method, body: init?.body && JSON.parse(String(init.body)) });
+    const reply = replies.shift();
+    if (reply instanceof Error) throw reply;
+    return reply instanceof Response ? reply : response(reply);
+  };
+  return { client: new JiraClient(send), send, calls };
+}
+
+const permissions = (allowed = true) => ({ permissions: {
+  BROWSE_PROJECTS: { havePermission: true },
+  ADMINISTER_PROJECTS: { havePermission: false },
+  CREATE_ISSUES: { havePermission: allowed },
+  DELETE_ISSUES: { havePermission: allowed },
+} });
+const page = (values: object[], start = 0, isLastPage = true) => ({ values, start, size: values.length, isLastPage });
+const desk = { id: "8", projectId: "37", projectKey: "INC", projectName: "Incident Response" };
+const queue: Queue = { id: "6", name: "Support", kind: "native", role: "observer", jql: "labels = x" };
+const issue = (id: string) => ({
+  id, key: "INC-" + id, fields: { project: { id: "37" }, issuetype: { id: "3" }, labels: [], priority: null },
+});
+const priority = { id: "4", name: "高" };
+const fields = ["summary", "labels", "priority"].map(fieldId => ({
+  fieldId, name: fieldId, operations: ["set"], required: fieldId !== "labels",
+  allowedValues: fieldId === "priority" ? [priority] : undefined,
+}));
+const metadata = { fields, startAt: 0, total: fields.length };
+
+describe("Jira caller and scope", () => {
+  it("uses the invoking user, finds the correct desk and paginates its queues without Create permission", async () => {
+    const second = { ...queue, id: "7", jql: "priority = 4" };
+    const { calls, send } = scripted(
+      permissions(false), page([{ ...desk, id: "37", projectId: "999" }], 0, false),
+      page([desk], 1), page([queue], 0, false), page([{ id: "7", name: "Support" }], 1), second,
+    );
+    asUser.mockReturnValue({ requestJira: send });
+    const project = await new JiraClient().importProject("37");
+    expect(project).toMatchObject({
+      projectId: "37", serviceDeskId: "8", projectName: desk.projectName,
+      permissions: { browse: true, admin: false, create: false, delete: false },
+      queues: [queue, second],
+    });
+    expect(asUser.mock.calls).toEqual(calls.map(() => []));
+    expect(calls.every(c => c.method === "GET")).toBe(true);
+    expect(calls[4].path).toContain("/servicedesk/8/queue?start=1");
+    expect(calls[5].path).toContain("/servicedesk/8/queue/7");
+  });
+
+  it("stops on a queue 403 and never retries as another actor", async () => {
+    const { client, calls } = scripted(permissions(), page([desk]), response({}, 403));
+    await expect(client.importProject("37")).rejects.toMatchObject({ code: "DENIED", status: 403 });
+    expect(calls).toHaveLength(3);
+  });
+
+  it("rejects missing pages and duplicate IDs instead of treating them as complete", async () => {
+    const partial = scripted(permissions(), page([desk]), page([queue], 0, false), page([], 1, false));
+    await expect(partial.client.importProject("37")).rejects.toMatchObject({ code: "PARTIAL" });
+    const repeated = scripted(permissions(), page([desk], 0, false), page([desk], 1));
+    await expect(repeated.client.importProject("37")).rejects.toMatchObject({ code: "PARTIAL" });
+  });
+
+  it("checks native membership on both sides of a queue change", async () => {
+    const fixed = scripted(queue, page([issue("8")], 0, false), page([issue("9")], 1), queue);
+    expect(await fixed.client.queueMembership("8", queue, ["9", "4"])).toEqual(["9"]);
+    const modified = scripted(queue, page([]), { ...queue, jql: "labels = y" });
+    await expect(modified.client.queueMembership("8", queue, ["9"])).rejects.toMatchObject({ code: "SOURCE_CHANGED" });
+  });
+
+  it("identifies required fields, type-specific options and metadata drift", async () => {
+    const required = { fieldId: "customfield_7", name: "Service", required: true, hasDefaultValue: false };
+    const { client, calls } = scripted(
+      [{ id: "3", name: "Incident", statuses: [] }],
+      { fields: fields.slice(0, 2), startAt: 0, total: 4 },
+      { results: [fields[2], required], startAt: 2, total: 4 },
+    );
+    expect(await client.issueTypes("37")).toEqual([{ id: "3", name: "Incident" }]);
+    expect(await client.createMeta("37", "3")).toEqual({
+      priorities: [priority], labelsRequired: false, blockers: ["Required field has no default: Service."],
+    });
+    expect(calls[2].path).toContain("/createmeta/37/issuetypes/3?startAt=2");
+    const changed = scripted({ ...metadata, total: 5 }, { fields: [required], startAt: 3, total: 4 });
+    await expect(changed.client.priorities("37", "3")).rejects.toMatchObject({ code: "PARTIAL" });
+  });
+
+  it("does not turn unread fields into empty values or expose another project", async () => {
+    const partial = { ...issue("12"), fields: { project: { id: "37" } } };
+    const { client } = scripted(partial, issue("12"), issue("12"));
+    expect((await client.issue("37", "12")).fields).toEqual({ projectId: "37" });
+    expect((await client.issue("37", "12")).fields).toMatchObject({ labels: [], priorityId: null });
+    await expect(client.issue("55", "12")).rejects.toMatchObject({ code: "DENIED" });
+  });
+
+  it("reorders bulk reads and refuses partial issue access", async () => {
+    const { client } = scripted(
+      { issues: [issue("2"), issue("9")], issueErrors: [] },
+      { issues: [issue("2")], issueErrors: [{ id: "9" }] },
+    );
+    expect((await client.issues("37", ["9", "2"])).map(i => i.id)).toEqual(["9", "2"]);
+    await expect(client.issues("37", ["9", "2"])).rejects.toMatchObject({ code: "DENIED" });
+  });
+
+  it("scopes enhanced search, follows every token and rejects truncation and injection", async () => {
+    const first = { issues: [issue("12")], isLast: false, nextPageToken: "t2" };
+    const last = { issues: [issue("13")], isLast: true };
+    const { client, calls } = scripted(first, last, { ...last, warnings: [{ type: "truncated" }] },
+      first, { ...last, isLast: false, nextPageToken: "t2" });
+    await expect(client.search("37 OR 1", "3")).rejects.toMatchObject({ code: "INVALID" });
+    expect((await client.search("37", "3")).map(i => i.id)).toEqual(["12", "13"]);
+    expect(calls[1]).toMatchObject({ method: "POST", path: "/rest/api/3/search/jql",
+      body: { jql: "project = 37 AND issuetype = 3 ORDER BY key ASC", nextPageToken: "t2" } });
+    await expect(client.search("37", "3")).rejects.toMatchObject({ code: "PARTIAL" });
+    await expect(client.search("37", "3")).rejects.toMatchObject({ code: "PARTIAL" });
+  });
+});
+
+const row = (matchedIssues: number[] = [], errors: string[] = []) => ({ matchedIssues, errors });
+
+describe("Jira JQL responses", () => {
+  it("records errors and warnings by query and accepts parse success without an errors field", async () => {
+    const { client, calls } = scripted({ queries: [
+      { query: "labels = x", structure: { where: {} } }, { query: "wrong", errors: ["Syntax"] },
+      { query: "ambiguous", warnings: ["Ambiguous value"] }, { query: "missing" },
+    ] });
+    const result = await client.parse(["labels = x", "wrong", "ambiguous", "missing"]);
+    expect(result).toEqual([[], ["Syntax"], ["Jira warning: Ambiguous value"], [expect.stringContaining("structure")]]);
+    expect(calls[0].path).toBe("/rest/api/3/jql/parse?validation=strict");
+  });
+
+  it("splits both match dimensions, preserves per-query failures and never adds reconcileIssues", async () => {
+    const ids = Array.from({ length: 51 }, (_, i) => String(i + 1));
+    const queries = ids.slice(0, 11).map(id => "priority = " + id);
+    const { client, calls } = scripted(
+      { matches: queries.slice(0, 10).map(() => row([4, 2])) }, { matches: [row([2])] },
+      { matches: queries.slice(0, 10).map(() => row([51])) }, { matches: [row([], ["Invalid value"])] },
+    );
+    const results = await client.match(ids, queries);
+    expect(results[0]).toEqual({ matchedIssues: ["2", "4", "51"], errors: [] });
+    expect(results[10]).toEqual({ matchedIssues: [], errors: ["Invalid value"] });
+    expect(calls).toHaveLength(4);
+    expect(calls[3].body).toEqual({ issueIds: [51], jqls: [queries[10]] });
+  });
+
+  it("requires result count, errors and exact IDs on match", async () => {
+    for (const matches of [[], [row([99])], [{ matchedIssues: [] }]]) {
+      await expect(scripted({ matches }).client.match(["7"], ["labels = x"])).rejects.toMatchObject({ code: "PARTIAL" });
+    }
+  });
+
+  it("waits for two visible, stable matches and leaves unindexed IDs pending", async () => {
+    vi.useFakeTimers();
+    try {
+      const missed = { matches: [row(), row()] };
+      const visible = { matches: [row([7]), row([7])] };
+      const stable = scripted(missed, visible, visible).client.stableMatch("37", ["7"], ["labels = x"]);
+      const pending = scripted(missed, missed, missed).client.stableMatch("37", ["7"], ["labels = x"]);
+      const changing = scripted(visible, { matches: [row([7]), row()] }, visible)
+        .client.stableMatch("37", ["7"], ["labels = x"]);
+      await vi.runAllTimersAsync();
+      expect(await stable).toMatchObject({ status: "STABLE", matches: [{ matchedIssues: ["7"] }] });
+      expect((await pending).status).toBe("PENDING_INDEX");
+      expect((await changing).status).toBe("PENDING_INDEX");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries a short read limit once and stops on a long retry or exhausted scan budget", async () => {
+    const { client, calls } = scripted(response({}, 429, { "Retry-After": "0" }), permissions(),
+      response({}, 429, { "Retry-After": "40" }));
+    expect((await client.permissions("37")).browse).toBe(true);
+    await expect(client.permissions("37")).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    vi.useFakeTimers();
+    try {
+      vi.advanceTimersByTime(21_000);
+      await expect(client.permissions("37")).rejects.toMatchObject({ code: "PARTIAL" });
+      expect(calls).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+const input: FixtureInput = {
+  runId: "oracle-run1", projectId: "37", issueTypeId: "3", priorityId: "4", labels: [], index: 0,
+};
+
+function memoryLedger() {
+  let current: FixtureRecord | undefined;
+  const ledger: FixtureLedger = {
+    async reserve(record) {
+      if (current) return false;
+      current = record;
+      return true;
+    },
+    async get() { return current; },
+    async put(record) { current = record; },
+  };
+  return ledger;
+}
+
+const identity = (summary: string) => ({
+  ...issue("12"), fields: { ...issue("12").fields, creator: { accountId: "agent" }, summary },
+});
+
+describe("Jira fixture ledger", () => {
+  it("requires cleanup rights, valid metadata and compatible fields before creating anything", async () => {
+    const noDelete = permissions();
+    noDelete.permissions.DELETE_ISSUES.havePermission = false;
+    const mandatory = { ...metadata, fields: fields.map(f => ({ ...f, required: true })) };
+    const { client, calls } = scripted(noDelete, permissions(), mandatory, permissions(), metadata);
+    const ledger = memoryLedger();
+    await expect(client.createFixture(input, "agent", ledger)).rejects.toMatchObject({ code: "DENIED" });
+    await expect(client.createFixture(input, "agent", ledger)).rejects.toMatchObject({ code: "INVALID" });
+    await expect(client.createFixture({ ...input, priorityId: "99" }, "agent", ledger)).rejects.toMatchObject({ code: "INVALID" });
+    expect(calls.every(c => c.method === "GET")).toBe(true);
+    expect(await ledger.get(input.runId, 0)).toBeUndefined();
+  });
+
+  it("persists the real ID immediately, keeps labels empty, and reuses a verified registration on retry", async () => {
+    const ledger = memoryLedger();
+    const { client, calls } = scripted(permissions(), metadata, response({ id: "12", key: "INC-12" }, 201));
+    const saved = await client.createFixture(input, "agent", ledger);
+    expect(await ledger.get(input.runId, 0)).toMatchObject({ issueId: "12", key: "INC-12", status: "CREATED" });
+    expect(calls[2]).toMatchObject({ method: "POST", path: "/rest/api/3/issue", body: { fields: {
+      project: { id: "37" }, issuetype: { id: "3" }, labels: [], priority: { id: "4" },
+      summary: expect.stringContaining("[QueueLab oracle-run1/0]"),
+    } } });
+    const retry = scripted(permissions(), metadata, identity(saved.summary));
+    expect(await retry.client.createFixture(input, "agent", ledger)).toEqual(saved);
+    expect(retry.calls.every(c => c.method === "GET")).toBe(true);
+  });
+
+  it("preserves reservations across interrupted writes, accepts only a verified recovery, and never blindly retries", async () => {
+    const ledger = memoryLedger();
+    const { client, calls } = scripted(permissions(), metadata, new Error("connection lost"), permissions(), metadata);
+    await expect(client.createFixture(input, "agent", ledger)).rejects.toMatchObject({ code: "PARTIAL" });
+    await expect(client.createFixture(input, "agent", ledger)).rejects.toMatchObject({ code: "INVALID" });
+    const record = await ledger.get(input.runId, 0);
+    expect(record?.status).toBe("RESERVED");
+    expect(calls.filter(c => c.method === "POST")).toHaveLength(1);
+    const recovery = scripted(identity("wrong marker"), identity(record!.summary));
+    await expect(recovery.client.recoverFixture("37", input.runId, 0, "12", "agent", ledger))
+      .rejects.toMatchObject({ code: "DENIED" });
+    expect(await recovery.client.recoverFixture("37", input.runId, 0, "12", "agent", ledger))
+      .toMatchObject({ status: "CREATED", issueId: "12" });
+  });
+
+  it("refuses a different actor, project, creator or marker; failed deletes keep IDs for manual cleanup", async () => {
+    const ledger = memoryLedger();
+    const record = await scripted(permissions(), metadata, response({ id: "12", key: "INC-12" }, 201))
+      .client.createFixture(input, "agent", ledger);
+    const wrong = identity(record.summary);
+    wrong.fields.creator.accountId = "another";
+    const { client, calls } = scripted(
+      permissions(), wrong, permissions(), identity("renamed"), permissions(), identity(record.summary),
+      response({}, 429, { "Retry-After": "0" }), permissions(), identity(record.summary), response(null, 204),
+    );
+    const cleanup = (actor = "agent", project = "37") => client.cleanupFixture(project, input.runId, 0, actor, ledger);
+    await expect(cleanup("other")).rejects.toMatchObject({ code: "DENIED" });
+    await expect(cleanup("agent", "38")).rejects.toMatchObject({ code: "DENIED" });
+    expect(calls).toHaveLength(0);
+    await expect(cleanup()).rejects.toMatchObject({ code: "DENIED" });
+    await expect(cleanup()).rejects.toMatchObject({ code: "DENIED" });
+    await expect(cleanup()).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    expect(await ledger.get(input.runId, 0)).toEqual(record);
+    expect(calls.filter(c => c.method === "DELETE")).toHaveLength(1);
+    expect((await cleanup()).status).toBe("DELETED");
+    expect(calls.at(-1)).toMatchObject({ method: "DELETE", path: "/rest/api/3/issue/12?deleteSubtasks=false" });
+    expect(await ledger.get(input.runId, 0)).toMatchObject({ status: "DELETED", issueId: "12" });
+  });
+});
