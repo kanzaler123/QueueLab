@@ -53,6 +53,8 @@ type RawIssue = {
   fields: {
     project?: { id: string };
     issuetype?: { id: string };
+    status?: { id: string };
+    resolution?: { id: string } | null;
     labels?: string[];
     priority?: { id: string } | null;
     creator?: { accountId: string };
@@ -60,7 +62,7 @@ type RawIssue = {
   };
 };
 
-const issueFields = ["project", "issuetype", "labels", "priority"];
+const issueFields = ["project", "issuetype", "labels", "priority", "status", "resolution"];
 const hasText = (s: unknown): s is string => typeof s === "string" && s.trim().length > 0;
 const strings = (values: unknown): values is string[] => Array.isArray(values) && values.every(hasText);
 
@@ -72,9 +74,12 @@ function option(value: Option): Option {
 function readIssue(projectId: string, raw: RawIssue): Issue {
   complete(numeric(raw?.id) && hasText(raw.key) && numeric(raw.fields?.project?.id));
   if (raw.fields.project.id !== projectId) throw new JiraError("DENIED", "Issue is outside this project.");
-  const { issuetype, labels, priority } = raw.fields;
+  const { issuetype, labels, priority, status, resolution } = raw.fields;
   const fields: Fields = { projectId };
   if (numeric(issuetype?.id)) fields.issueTypeId = issuetype.id;
+  if (numeric(status?.id)) fields.statusId = status.id;
+  if (resolution === null) fields.resolutionId = null;
+  else if (numeric(resolution?.id)) fields.resolutionId = resolution.id;
   if (strings(labels)) fields.labels = labels;
   if (priority === null) fields.priorityId = null;
   else if (numeric(priority?.id)) fields.priorityId = priority.id;
@@ -168,11 +173,15 @@ export class JiraClient extends JiraHttp {
     return issueIds.filter(id => visible.has(id));
   }
 
-  async issueTypes(projectId: string): Promise<Option[]> {
+  async issueTypes(projectId: string): Promise<(Option & { statuses?: Option[] })[]> {
     valid(numeric(projectId), "Invalid project ID.");
-    const types = await this.request<Option[]>(route`/rest/api/3/project/${projectId}/statuses`);
+    const types = await this.request<(Option & { statuses: Option[] })[]>(route`/rest/api/3/project/${projectId}/statuses`);
     complete(Array.isArray(types) && types.length > 0);
-    return types.map(option);
+    return types.map(type => {
+      const statuses = Array.isArray(type.statuses) ? type.statuses.map(option) : [];
+      complete(new Set(statuses.map(s => s.id)).size === statuses.length);
+      return statuses.length ? { ...option(type), statuses } : option(type);
+    });
   }
 
   async createMeta(projectId: string, issueTypeId: string) {
@@ -210,7 +219,8 @@ export class JiraClient extends JiraHttp {
     const priorities = Array.isArray(values) ? values.map(option) : [];
     complete(new Set(priorities.map(p => p.id)).size === priorities.length);
     if (!priorities.length) blockers.push("No allowed priority values in Jira create metadata.");
-    return { priorities, blockers, labelsRequired: fields.get("labels")?.required === true };
+    return { priorities, blockers, labelsRequired: fields.get("labels")?.required === true,
+      labelsAvailable: fields.has("labels") };
   }
 
   async priorities(projectId: string, issueTypeId?: string): Promise<Option[]> {

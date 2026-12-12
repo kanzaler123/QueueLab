@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Domain, Fields, Policy, Queue, Truth } from "../contracts";
-import { check, compare, evaluate, referencedLabels, suggest } from "./index";
+import { check, compare, evaluate, referencedLabels, representsCase, suggest } from "./index";
 
 const domain: Domain = {
   project: { id: "101", key: "HELP", name: "Help desk" },
@@ -85,6 +85,37 @@ describe("JQL membership", () => {
 });
 
 describe("finite model", () => {
+  it("limits workflow dimensions to the fields used, with missing values distinct from unresolved", () => {
+    const service = { ...domain, statuses: [{ id: "5", name: "Open" }, { id: "6", name: "Done" }],
+      issueTypes: [domain.issueType, { id: "25", name: "Task" }] };
+    const open = { ...sample, statusId: "5", resolutionId: null };
+    expect(evaluate("resolution = Unresolved AND status IN (Open, 6)", open, service).match).toBe(true);
+    expect(evaluate("resolution != Unresolved", open, service).match).toBe(false);
+    expect(evaluate("resolution IS EMPTY", sample, service).match).toBe("unknown");
+    expect(evaluate("resolution = Fixed", open, service).match).toBe("unknown");
+    expect(evaluate("issuetype = Task", open, service).match).toBe(false);
+    expect(evaluate("issuetype = Missing", open, service).match).toBe("unknown");
+    const p = policy("resolution = Unresolved", "resolution IS NOT EMPTY", { domain: service });
+    expect(check(p).model).toMatchObject({ totalStates: 8, status: "PASS_MODEL" });
+    const scoped = { ...p, scope: "status = Open AND resolution IS EMPTY" };
+    const result = check(scoped);
+    expect(result.model).toMatchObject({ totalStates: 16, status: "PASS_MODEL" });
+    expect(result.states).toHaveLength(4);
+    expect(compare(scoped, "a", "resolution IS EMPTY AND status = Open").safe).toBe(false);
+    expect(compare(scoped, "a", "resolution IS EMPTY OR issuetype = Task").safe).toBe(false);
+  });
+
+  it("links a Jira issue only to the same abstract case, including OTHER and workflow state", () => {
+    const model = { ...sample, statusId: "5", resolutionId: null, labels: ["b"], otherLabel: true };
+    const observed = { ...model, labels: ["B", "not-in-query"], otherLabel: undefined };
+    expect(representsCase(model, observed, ["a", "b"])).toBe(true);
+    expect(representsCase(model, { ...observed, labels: ["b"] }, ["a", "b"])).toBe(false);
+    expect(representsCase(model, { ...observed, labels: ["b", "a", "c"] }, ["a", "b"])).toBe(false);
+    expect(representsCase(model, { ...observed, resolutionId: undefined }, ["a", "b"])).toBe(false);
+    expect(representsCase(model, { ...observed, statusId: "6" }, ["a", "b"])).toBe(false);
+    expect(representsCase(model, { ...observed, projectId: "111" }, ["a", "b"])).toBe(false);
+  });
+
   it("preserves the OTHER-only counterexample and all combinations, including a label named OTHER", () => {
     for (const a of ["backup", "OTHER"]) {
       const result = check(policy(`labels IN (${a}, customer)`, "labels IS EMPTY"));
@@ -195,6 +226,21 @@ describe("candidate comparison", () => {
       expect(diff.outsideScope.length).toBeGreaterThan(0);
       expect(diff.safe).toBe(false);
     }
+  });
+
+  it("keeps unmodeled values unchanged even inside the selected project and type", () => {
+    const scope = "project = HELP AND type = 24";
+    const p = policy("priority = 7 AND labels = vip", "priority != 7", { scope });
+    const broad = `priority != 7 OR (${scope} AND (labels != vip OR labels IS EMPTY))`;
+    expect(compare(p, "b", broad).outsideScope).toContainEqual(expect.objectContaining({
+      projectId: "101", issueTypeId: "24", priorityId: null,
+    }));
+    const candidate = suggest(p, "b", check(p).witnesses[0])!;
+    expect(compare(p, "b", candidate).safe).toBe(true);
+    expect(evaluate(candidate, { ...sample, priorityId: null }, domain).match).toBe(false);
+    const status = { ...p, domain: { ...domain, statuses: [{ id: "5", name: "Open" }] } };
+    expect(compare(status, "b", `priority != 7 OR (${scope} AND status != 5)`).outsideScope)
+      .toContainEqual(expect.objectContaining({ statusId: "OTHER" }));
   });
 
   it("never counts an unknown membership as a resolved or newly introduced failure", () => {

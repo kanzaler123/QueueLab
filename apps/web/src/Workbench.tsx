@@ -4,7 +4,7 @@ import {
   CircleX, FlaskConical, GitCompareArrows, Grid2x2, Minus, ShieldAlert, X,
 } from "lucide-react";
 import type { CheckRun, Domain, Policy, Witness } from "../../../packages/contracts";
-import { Badge, JiraBadge, Notice, labelName, priorityName } from "./ui";
+import { Badge, JiraBadge, Notice, labelName, priorityName, workflowName } from "./ui";
 
 type Props = {
   policy: Policy;
@@ -83,7 +83,7 @@ function Matrix({ run, domain, selected, select }: {
   const columns = new Set<string | null | undefined>();
   for (const state of run.states) {
     if (failOnly && !state.violations.length) continue;
-    const key = JSON.stringify([state.fields.labels, !!state.fields.otherLabel]);
+    const key = JSON.stringify([state.fields.labels, !!state.fields.otherLabel, state.fields.statusId, state.fields.resolutionId]);
     if (!groups.has(key)) groups.set(key, new Map());
     groups.get(key)!.set(state.fields.priorityId, state);
     columns.add(state.fields.priorityId);
@@ -117,8 +117,10 @@ function Matrix({ run, domain, selected, select }: {
           <tbody>
             {rows.slice(page * 8, page * 8 + 8).map((row, i) => {
               const fields = [...row.values()][0].fields;
+              const workflow = workflowName(domain, fields);
               return <tr key={i}>
                 <th scope="row">
+                  {workflow && <div>{workflow}</div>}
                   <div className="labels">
                     {fields.labels?.map(label => <span className="label-tag" key={label}>{label}</span>)}
                     {fields.otherLabel && <span className="label-tag other">OTHER</span>}
@@ -131,7 +133,7 @@ function Matrix({ run, domain, selected, select }: {
                   const { tone, icon: Icon, label } = verdict(item, complete);
                   return <td key={String(id)}>
                     <button className={`cell ${tone}`} aria-pressed={selected === item} onClick={() => select(item)}
-                      aria-label={`${priorityName(domain, id)} priority, ${labelName(fields)} labels, ${label}`}>
+                      aria-label={`${priorityName(domain, id)} priority, ${labelName(fields)} labels, ${workflow ? workflow + ", " : ""}${label}`}>
                       <Icon size={16} />{label}
                     </button>
                   </td>;
@@ -163,6 +165,7 @@ function CaseDetail({ selected, policy, synthetic, compare, verify, remember }: 
         <div><span className="muted">Priority</span><strong>{priorityName(policy.domain, selected.fields.priorityId)}</strong></div>
         <div><span className="muted">Labels</span><strong>{labelName(selected.fields)}</strong></div>
       </div>
+      {workflowName(policy.domain, selected.fields) && <p>{workflowName(policy.domain, selected.fields)}</p>}
       {selected.fixtureId && <p>Test issue ID · {selected.fixtureId}</p>}
       {(selected.violations.length > 0 || selected.fallbackOnly) &&
         <Notice tone={selected.violations.length ? "danger" : "info"}>

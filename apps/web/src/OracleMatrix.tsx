@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, CircleHelp, Download, Minus, X } from "lucide-react";
 import type { Domain, OracleReport, Truth } from "../../../packages/contracts";
-import { JiraBadge, Notice, count, labelName, priorityName } from "./ui";
+import { JiraBadge, Notice, count, labelName, priorityName, workflowName } from "./ui";
 
 function answer(value: Truth) {
   return value === true ? "Match" : value === false ? "No match" : "Unknown";
@@ -58,6 +58,7 @@ export function OracleMatrix({ report, domain, exportReport }: {
         <h3>{row.name} · {issue.key}</h3>
         <code>{row.jql}</code>
         <p>{priorityName(domain, issue.fields.priorityId)} priority · Labels {labelName(issue.fields)}</p>
+        <p>{workflowName(domain, issue.fields)}</p>
         <p>Model · {answer(cell?.local ?? "unknown")} &nbsp; Jira · {answer(cell?.jira ?? "unknown")}</p>
         {cell?.reasons.map((reason, i) => <p key={i}>{reason}</p>)}
       </div>}

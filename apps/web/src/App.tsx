@@ -128,7 +128,7 @@ export function App() {
 
   function remember(current: Policy, item: Witness) {
     start("Preparing the expectation", async ({ signal }) => {
-      const { priorityId, labels, otherLabel } = item.fields;
+      const { priorityId, labels, otherLabel, statusId, resolutionId } = item.fields;
       let note = "Choose the expected membership for this test issue.";
       if (item.fixtureId) {
         change({ ...current, regressions: [...current.regressions, { issueId: item.fixtureId, expected: true, queueId: "" }] });
@@ -143,7 +143,8 @@ export function App() {
           labelTest = values.length ? `labels NOT IN (${values.join(", ")})` : "labels IS NOT EMPTY";
         }
         const priority = priorityId === null ? "priority IS EMPTY" : priorityId && `priority = ${priorityId}`;
-        const when = manual ? "" : [priority, labelTest].filter(Boolean).join(" AND ");
+        const when = manual ? "" : [priority, labelTest, statusId && `status = ${statusId}`,
+          resolutionId !== undefined && `resolution IS ${resolutionId === null ? "" : "NOT "}EMPTY`].filter(Boolean).join(" AND ");
         change({ ...current, targets: [...current.targets, { when, expected: true, queueId: "" }] });
         note = manual ? "Some fields or label references are unknown. Enter a condition manually and choose a queue."
           : `Review the condition for ${priorityName(current.domain, priorityId)} priority, labels ${labelName(item.fields)}. Choose the expected queue before saving.`;
@@ -230,9 +231,11 @@ export function App() {
             {page === "Jira checks" && <JiraChecks policy={policy} workspace={workspace} start={start} selected={caseItem}
               setFixtures={updateFixtures}
               verified={(issueId, report) => {
-                if (!caseItem || !run || run.sourceFingerprint !== report.sourceFingerprint) return;
+                if (!caseItem || !run || run.sourceFingerprint !== report.sourceFingerprint ||
+                  run.policyFingerprint !== report.policyFingerprint) return;
                 const verified = { ...caseItem, jiraStatus: report.status, fixtureId: issueId };
-                setRun({ ...run, states: run.states.map(item => item === caseItem ? verified : item) });
+                const attach = (item: Witness) => item === caseItem ? verified : item;
+                setRun({ ...run, states: run.states.map(attach), witnesses: run.witnesses.map(attach) });
                 setCaseItem(verified);
               }} />}
           </> : !busy && <button className="primary" onClick={() => load()}>Retry connection</button>}

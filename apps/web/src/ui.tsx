@@ -58,6 +58,12 @@ export function labelName(fields: Fields) {
   return labels.join(" + ") || "Empty";
 }
 
+export function workflowName(domain: Domain, fields: Fields) {
+  const status = domain.statuses?.find(s => s.id === fields.statusId)?.name ?? fields.statusId;
+  const resolution = fields.resolutionId === undefined ? "" : fields.resolutionId === null ? "Unresolved" : "Resolved";
+  return [status, resolution].filter(Boolean).join(" · ");
+}
+
 export function JiraBadge({ status }: { status: JiraStatus }) {
   switch (status) {
     case "JIRA_CONFIRMED": return <Badge tone="success">Jira confirmed</Badge>;

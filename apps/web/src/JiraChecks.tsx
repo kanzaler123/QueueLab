@@ -3,7 +3,7 @@ import { Download, FlaskConical, RefreshCw, Trash2 } from "lucide-react";
 import * as client from "../../../packages/client";
 import type { Fixture, FixturePlan, OracleReport, Policy, Witness, Workspace } from "../../../packages/contracts";
 import { OracleMatrix } from "./OracleMatrix";
-import { Badge, Dialog, Notice, count, download, labelName, priorityName, type StartTask } from "./ui";
+import { Badge, Dialog, Notice, count, download, labelName, priorityName, workflowName, type StartTask } from "./ui";
 
 type Props = {
   policy: Policy;
@@ -20,7 +20,7 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
   const [report, setReport] = useState<OracleReport>();
   const [preview, setPreview] = useState<FixturePlan>();
   const [projectKey, setProjectKey] = useState("");
-  const [caseFixture, setCaseFixture] = useState<Fixture>();
+  const [caseId, setCaseId] = useState("");
   const [cleanup, setCleanup] = useState<Fixture[]>();
   const [recovery, setRecovery] = useState<Fixture>();
   const [recoveryId, setRecoveryId] = useState("");
@@ -47,17 +47,21 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
   };
   function runOracle(exportResult = false) {
     setReport(undefined);
+    setCaseId("");
     start("Reading issues and matching JQL", async ({ signal }) => {
       const result = await client.oracle(policy, issueIds);
       signal.throwIfAborted();
       setReport(result);
       if (exportResult) download("queuelab-oracle", result);
-      const issue = result.issues[0];
-      if (selected && issue && issueIds.length === 1 && result.issues.length === 1 && issue.id === caseFixture?.issueId &&
-          issue.fields.projectId === domain.project.id && issue.fields.issueTypeId === domain.issueType.id &&
-          issue.fields.priorityId === caseFixture.priorityId && issue.fields.labels &&
-          JSON.stringify([...issue.fields.labels].sort()) === JSON.stringify([...caseFixture.labels].sort())) {
-        verified(issue.id, result);
+      if (selected && result.status === "JIRA_CONFIRMED") {
+        const { referencedLabels, representsCase } = await import("../../../packages/engine");
+        signal.throwIfAborted();
+        const labels = referencedLabels(policy);
+        const issue = result.issues.find(i => representsCase(selected.fields, i.fields, labels));
+        if (issue) {
+          verified(issue.id, result);
+          setCaseId(issue.key);
+        }
       }
     });
   }
@@ -73,7 +77,7 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
     setPreview(undefined);
     setReport(undefined);
     setIds("");
-    setCaseFixture(undefined);
+    setCaseId("");
     start("Creating test issues", async ({ signal, onProgress }) => {
       const created: Fixture[] = [];
       try {
@@ -83,7 +87,6 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
           created.push(fixture);
           mergeRecords(created);
           setIds(created.map(f => f.issueId).join(", "));
-          if (batch.cases.length === 1) setCaseFixture(fixture);
           onProgress(i + 1, batch.cases.length);
         }
       } finally {
@@ -135,6 +138,9 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
           </button>
         </div>
       </section>
+      {report && selected && <Notice tone={caseId ? "info" : "warning"}>{caseId
+        ? `${caseId} confirms this model case. Open Workbench to review it.`
+        : "The selected model case was not confirmed by these issues."}</Notice>}
       {report && <OracleMatrix report={report} domain={domain} exportReport={() => runOracle(true)} />}
       <section className="panel stack">
         <h2>Test issue setup</h2>
@@ -145,7 +151,9 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
             <strong>Selected model case</strong>
             <p>{priorityName(domain, selected.fields.priorityId)} priority · Labels {labelName(selected.fields)}</p>
           </div>
-          <button disabled={!workspace.canCreate} onClick={() => plan(true)}>Preview this case</button>
+          {workflowName(domain, selected.fields)
+            ? <p>{workflowName(domain, selected.fields)} · Check an existing issue in this workflow state.</p>
+            : <button disabled={!workspace.canCreate} onClick={() => plan(true)}>Preview this case</button>}
         </div>}
         <div className="row between wrap">
           <p className="muted">Exercise empty, multiple, other and mixed-case labels.</p>
@@ -189,7 +197,7 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
         </p>}
         {!runIds.length && <p>No active test issues registered.</p>}
         {runIds.map(runId => {
-          const items = active.filter(item => item.runId === runId);
+          const items = active.filter(item => item.runId === runId).sort((a, b) => a.index - b.index);
           const created = items.filter(item => item.status === "CREATED" && item.issueId);
           const visible = created.filter(item => item.issueTypeId === domain.issueType.id);
           return <section key={runId} className="stack queue-edit">

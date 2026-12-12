@@ -14,6 +14,8 @@ export type Option = { id: string; name: string };
 export type Domain = {
   project: Option & { key: string };
   issueType: Option;
+  issueTypes?: Option[];
+  statuses?: Option[];
   priorities: Option[];
   includeEmptyPriority: boolean;
   complete: boolean;
@@ -23,6 +25,8 @@ export type Domain = {
 export type Fields = {
   projectId?: string;
   issueTypeId?: string;
+  statusId?: string;
+  resolutionId?: string | null;
   priorityId?: string | null;
   labels?: string[];
   otherLabel?: boolean;
@@ -164,6 +168,7 @@ export type OracleRow = {
   cells: { issueId: string; local: Truth; jira: Truth; reasons: string[] }[];
 };
 export type OracleReport = {
+  engineVersion: string;
   policyId: string;
   policyRevision: number;
   policyFingerprint: string;

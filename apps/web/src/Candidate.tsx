@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ArrowRight, Copy, ExternalLink, GitCompareArrows, RefreshCw, WandSparkles } from "lucide-react";
 import * as client from "../../../packages/client";
 import type { CandidateResult, Domain, Fields, Policy, Witness } from "../../../packages/contracts";
-import { Badge, JiraBadge, Notice, count, labelName, priorityName, type StartTask } from "./ui";
+import { Badge, JiraBadge, Notice, count, labelName, priorityName, workflowName, type StartTask } from "./ui";
 
 function Changes({ domain, result }: { domain: Domain; result: CandidateResult }) {
   const { before, after, outsideScope, newFailures, resolved } = result;
@@ -10,6 +10,7 @@ function Changes({ domain, result }: { domain: Domain; result: CandidateResult }
     fields.projectId !== domain.project.id && `Project ${fields.projectId}`,
     fields.issueTypeId !== domain.issueType.id && `Type ${fields.issueTypeId}`,
     `${priorityName(domain, fields.priorityId)} priority`,
+    workflowName(domain, fields),
     `Labels · ${labelName(fields)}`,
   ].filter(Boolean).join(" / ");
   const rows = [

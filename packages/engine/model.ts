@@ -12,7 +12,8 @@ function prepare(policy: Policy) {
   const targets = policy.targets.map(target => ({ ...target, ...compile(target.when, domain) }));
   const business = queues.filter(queue => queue.role === "business").map(queue => queue.id);
   const fallback = queues.filter(queue => queue.role === "fallback").map(queue => queue.id);
-  const labels = [scope, ...queues, ...targets].flatMap(query => query.labels);
+  const queries = [scope, ...queues, ...targets];
+  const labels = queries.flatMap(query => query.labels);
   const unsupported = [
     ...scope.unsupported.map(reason => `Scope · ${reason}`),
     ...queues.flatMap(queue => queue.unsupported.map(reason => `${queue.name} · ${reason}`)),
@@ -35,13 +36,24 @@ function prepare(policy: Policy) {
   if (!policy.coverage && !policy.requireFallback && !policy.exclusive.length && !targets.length) {
     unsupported.push("Add a model assertion.");
   }
-  return { policy, queues, business, fallback, scope, targets, labels, unsupported };
+  return { policy, queues, business, fallback, scope, targets, labels, unsupported, queries };
 }
 
 type Plan = ReturnType<typeof prepare>;
 
 export function referencedLabels(policy: Policy): string[] {
   return [...new Set(prepare(policy).labels)].sort();
+}
+
+export function representsCase(model: Fields, issue: Fields, referenced: string[]) {
+  if (!model.labels || !issue.labels || !issue.priorityId || model.priorityId !== issue.priorityId ||
+    model.projectId !== issue.projectId || model.issueTypeId !== issue.issueTypeId) return false;
+  if (model.statusId !== undefined && model.statusId !== issue.statusId) return false;
+  if (model.resolutionId !== undefined && (issue.resolutionId === undefined ||
+    (model.resolutionId === null) !== (issue.resolutionId === null))) return false;
+  const actual = new Set(issue.labels.map(label => label.toLowerCase()));
+  return referenced.every(label => model.labels!.includes(label) === actual.has(label)) &&
+    !!model.otherLabel === [...actual].some(label => !referenced.includes(label));
 }
 
 function assess(plan: Plan, fields: Fields): Witness {
@@ -86,26 +98,34 @@ function scan(plans: Plan[], options: EngineOptions, visit?: (fields: Fields, st
   const labels = [...new Set(plans.flatMap(plan => plan.labels))].sort();
   const priorities: (string | null)[] = domain.priorities.map(priority => priority.id);
   if (domain.includeEmptyPriority) priorities.push(null);
-  const size = priorities.length ? priorities.length * 2 ** (labels.length + 1) : 0;
+  const queries = plans.flatMap(plan => plan.queries);
+  const statuses = queries.some(q => q.fieldsUsed.has("statusId")) ? domain.statuses ?? [] : [];
+  const resolutions = queries.some(q => q.fieldsUsed.has("resolutionId"));
+  const width = priorities.length * (statuses.length || 1) * (resolutions ? 2 : 1);
+  const size = width ? width * 2 ** (labels.length + 1) : 0;
   const totalStates = Number.isSafeInteger(size) ? size : Number.MAX_SAFE_INTEGER;
   const maxStates = options.maxStates ?? 2048;
   const limit = Number.isSafeInteger(maxStates) ? Math.min(maxStates, totalStates) : 0;
-  const domainFingerprint = fingerprint({ domain, labels });
+  const domainFingerprint = fingerprint({ domain, labels, statuses, resolutions });
   const results: Analysis[] = plans.map(plan => ({
     domainFingerprint, witnesses: [], states: [],
     model: {
       status: "UNKNOWN", complete: false, exploredStates: 0, totalStates,
-      assumptions: [...domain.assumptions, "Label matching ignores case. OTHER means one or more unreferenced labels."],
+      assumptions: [...domain.assumptions, "Label matching ignores case. OTHER means one or more unreferenced labels.",
+        ...(statuses.length || resolutions ? ["Status and resolution combinations may be unreachable in the actual workflow."] : [])],
       unsupported: [...plan.unsupported],
     },
   }));
 
   let explored = 0;
   while (explored < limit && !options.signal?.aborted) {
-    const mask = Math.floor(explored / priorities.length);
+    const mask = Math.floor(explored / width);
+    const workflow = Math.floor(explored / priorities.length);
     const fields: Fields = {
       projectId: domain.project.id,
       issueTypeId: domain.issueType.id,
+      ...(statuses.length ? { statusId: statuses[workflow % statuses.length].id } : {}),
+      ...(resolutions ? { resolutionId: Math.floor(workflow / (statuses.length || 1)) % 2 ? "RESOLVED" : null } : {}),
       priorityId: priorities[explored % priorities.length],
       labels: labels.filter((_, i) => Math.floor(mask / 2 ** (i + 1)) % 2 === 1),
       otherLabel: mask % 2 === 1,
@@ -123,7 +143,7 @@ function scan(plans: Plan[], options: EngineOptions, visit?: (fields: Fields, st
   }
   for (const { model, states, witnesses } of results) {
     model.exploredStates = explored;
-    if (size !== totalStates) model.unsupported.push(`State count exceeds safe integer range: ${priorities.length} × 2^${labels.length + 1}.`);
+    if (size !== totalStates) model.unsupported.push(`State count exceeds safe integer range: ${width} × 2^${labels.length + 1}.`);
     if (options.signal?.aborted) model.unsupported.push("Check cancelled.");
     else if (explored < totalStates) model.unsupported.push("State budget reached.");
     else if (!states.length) model.unsupported.push("No confirmed states in scope.");
@@ -159,7 +179,8 @@ export function compare(policy: Policy, queueId: string, jql: string, options: E
     if (a !== "unknown" && b !== "unknown" && a !== b) outsideScope.push(fields);
   };
   const projectId = policy.domain.project.id === "OTHER" ? "OTHER_1" : "OTHER";
-  const issueTypeId = policy.domain.issueType.id === "OTHER" ? "OTHER_1" : "OTHER";
+  const otherTypes = new Set([...source.issueTypes, ...candidate.issueTypes, "OTHER"]);
+  otherTypes.delete(policy.domain.issueType.id);
   let otherPriority = "OTHER";
   while (policy.domain.priorities.some(p => p.id === otherPriority)) otherPriority += "_";
   const additional: (string | null)[] = [otherPriority];
@@ -180,14 +201,23 @@ export function compare(policy: Policy, queueId: string, jql: string, options: E
     if (fields.priorityId === policy.domain.priorities[0]?.id) {
       for (const priorityId of additional) {
         const probe = { ...fields, priorityId };
-        if (original.scope.test(probe).match === false) inspectOutside(probe);
+        inspectOutside(probe);
         probes.push(probe);
+      }
+    }
+    if (fields.statusId && fields.statusId === policy.domain.statuses?.[0].id) {
+      for (const probe of [...probes]) {
+        const outside = { ...probe, statusId: "OTHER" };
+        inspectOutside(outside);
+        probes.push(outside);
       }
     }
     for (const probe of probes) {
       inspectOutside({ ...probe, projectId });
-      inspectOutside({ ...probe, issueTypeId });
-      inspectOutside({ ...probe, projectId, issueTypeId });
+      for (const issueTypeId of otherTypes) {
+        inspectOutside({ ...probe, issueTypeId });
+        inspectOutside({ ...probe, projectId, issueTypeId });
+      }
     }
   });
   const safe = before.model.complete && after.model.status === "PASS_MODEL" && !outsideScope.length;
@@ -209,13 +239,20 @@ export function suggest(policy: Policy, queueId: string, witness: Witness): stri
   const target = plan.targets.find(t => t.queueId === queueId && t.test(witness.fields).match === true &&
     current.matches[queueId].match === !t.expected);
   const add = current.matches[queueId].match === false;
+  const priorities = domain.priorities.map(p => p.id).join(", ");
+  const priorityGuard = joinConditions([
+    `priority ${add ? "" : "NOT "}IN (${priorities})`,
+    domain.includeEmptyPriority === add ? "priority IS EMPTY" : false,
+  ], false);
+  const statusGuard = domain.statuses?.length && plan.queries.some(q => q.fieldsUsed.has("statusId"))
+    ? `status ${add ? "" : "NOT "}IN (${domain.statuses.map(s => s.id).join(", ")})` : add;
   let body: string;
   if (add) {
     const block = new Set(policy.exclusive.filter(group => group.includes(queueId)).flat());
     if (violation.kind !== "target") violation.queueIds.forEach(id => block.add(id));
     block.delete(queueId);
     const branch = joinConditions([
-      `project = ${project}`, `issuetype = ${type}`,
+      `project = ${project}`, `issuetype = ${type}`, priorityGuard, statusGuard,
       plan.scope.scopedComplement === false || `(${plan.scope.where})`,
       ...plan.queues.filter(q => block.has(q.id)).map(q => q.scopedComplement),
       ...plan.targets.filter(t => t.queueId === queueId && !t.expected).map(t => t.scopedComplement),
@@ -228,7 +265,7 @@ export function suggest(policy: Policy, queueId: string, witness: Witness): stri
     const keep = other?.scopedComplement ?? target?.scopedComplement;
     if (keep === undefined) return;
     const branch = joinConditions([
-      `project != ${project}`, `issuetype != ${type}`, plan.scope.scopedComplement, keep,
+      `project != ${project}`, `issuetype != ${type}`, priorityGuard, statusGuard, plan.scope.scopedComplement, keep,
       ...plan.targets.filter(t => t.queueId === queueId && t.expected).map(t => `(${t.where})`),
     ], false);
     if (typeof branch !== "string") return;

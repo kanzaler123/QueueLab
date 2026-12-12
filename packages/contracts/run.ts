@@ -1,10 +1,12 @@
 import { fingerprint, type Analysis, type CheckRun, type History, type JiraStatus, type Policy } from "./index";
 
+export const engineVersion = "0.2.0";
+
 export function report(policy: Policy, analysis: Analysis, actorAccountId: string,
   observedFrom: string, history: History, diagnostics: string[], jiraStatus: JiraStatus = "NOT_CHECKED"): CheckRun {
   return {
     ...analysis, jiraStatus, policyFingerprint: fingerprint(policy),
-    schemaVersion: "1", engineVersion: "0.1.0",
+    schemaVersion: "1", engineVersion,
     runId: crypto.randomUUID(), policyId: policy.id, policyRevision: policy.revision,
     sourceFingerprint: policy.sourceFingerprint, actorAccountId, observedFrom,
     observedUntil: new Date().toISOString(), history, diagnostics,

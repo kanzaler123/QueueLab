@@ -90,7 +90,7 @@ describe("Jira caller and scope", () => {
     );
     expect(await client.issueTypes("37")).toEqual([{ id: "3", name: "Incident" }]);
     expect(await client.createMeta("37", "3")).toEqual({
-      priorities: [priority], labelsRequired: false, blockers: ["Required field has no default: Service."],
+      priorities: [priority], labelsRequired: false, labelsAvailable: true, blockers: ["Required field has no default: Service."],
     });
     expect(calls[2].path).toContain("/createmeta/37/issuetypes/3?startAt=2");
     const changed = scripted({ ...metadata, total: 5 }, { fields: [required], startAt: 3, total: 4 });
@@ -103,6 +103,16 @@ describe("Jira caller and scope", () => {
     expect((await client.issue("37", "12")).fields).toEqual({ projectId: "37" });
     expect((await client.issue("37", "12")).fields).toMatchObject({ labels: [], priorityId: null });
     await expect(client.issue("55", "12")).rejects.toMatchObject({ code: "DENIED" });
+  });
+
+  it("keeps type-specific status IDs and distinguishes a null resolution from a missing read", async () => {
+    const status = { id: "8", name: "Open" };
+    const raw = issue("12");
+    const { client } = scripted([{ id: "3", name: "Incident", statuses: [status] }],
+      { ...raw, fields: { ...raw.fields, status, resolution: null } }, raw);
+    expect((await client.issueTypes("37"))[0].statuses).toEqual([status]);
+    expect((await client.issue("37", "12")).fields).toMatchObject({ statusId: "8", resolutionId: null });
+    expect((await client.issue("37", "12")).fields).not.toHaveProperty("resolutionId");
   });
 
   it("reorders bulk reads and refuses partial issue access", async () => {

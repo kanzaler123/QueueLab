@@ -50,13 +50,15 @@ export function regressionIds(p: Policy) {
 
 export async function readContext(jira: JiraClient, store: Storage, projectId: string, issueTypeId?: string) {
   const project = await jira.importProject(projectId);
-  const issueTypes = await jira.issueTypes(projectId);
-  const issueType = issueTypeId === undefined ? issueTypes[0] : issueTypes.find(t => t.id === issueTypeId);
-  requireInput(issueType, "Select an issue type available in this project.");
+  const types = await jira.issueTypes(projectId);
+  const issueTypes = types.map(({ id, name }) => ({ id, name }));
+  const selected = issueTypeId === undefined ? types[0] : types.find(t => t.id === issueTypeId);
+  requireInput(selected, "Select an issue type available in this project.");
+  const { statuses = [], ...issueType } = selected;
   const notices: string[] = [];
   const domain: Domain = {
     project: { id: projectId, name: project.projectName, key: project.projectKey },
-    issueType, priorities: [], includeEmptyPriority: false, complete: false,
+    issueType, issueTypes, statuses, priorities: [], includeEmptyPriority: false, complete: false,
     assumptions: [
       "Only the selected project and issue type, with a non-empty priority listed in create metadata.",
       "Create metadata does not describe all historical issues or guarantee reachability.",
@@ -68,7 +70,7 @@ export async function readContext(jira: JiraClient, store: Storage, projectId: s
     try {
       const meta = await jira.createMeta(projectId, issueType.id);
       domain.priorities = meta.priorities;
-      domain.complete = meta.priorities.length > 0;
+      domain.complete = meta.priorities.length > 0 && meta.labelsAvailable;
       notices.push(...meta.blockers);
       canCreate = project.permissions.delete && !meta.blockers.length;
     } catch (error) {

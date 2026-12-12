@@ -40,6 +40,14 @@ describe("Oracle contract on scripted responses (no live Jira)", () => {
     expect(() => casesFor(policy, { labels: [] })).toThrow(/witness/);
   });
 
+  it("probes a read-back status and refuses to create a case requiring a workflow transition", () => {
+    const statuses = [{ id: "21", name: "In progress" }, { id: "22", name: "Waiting" }];
+    const scoped = { ...policy, domain: { ...policy.domain, statuses }, scope: "resolution = Unresolved" };
+    const issue = { ...issues[0], fields: { ...issues[0].fields, statusId: "22", resolutionId: null } };
+    expect(queriesFor(scoped, [issue]).map(q => q.jql)).toContain('status = "Waiting"');
+    expect(() => casesFor(scoped, check(scoped).witnesses[0].fields)).toThrow(/workflow state/);
+  });
+
   it("keeps query errors, disagreements and provisional index data separate", () => {
     const rows = queriesFor(policy).map(() => ({ matchedIssues: [] as string[], errors: [] as string[] }));
     rows[0].matchedIssues = ["844"];

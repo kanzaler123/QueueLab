@@ -44,7 +44,7 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     vi.spyOn(JiraClient.prototype, "importProject").mockImplementation(async () => project());
     vi.spyOn(JiraClient.prototype, "issueTypes").mockResolvedValue([{ id: "6", name: "Incident" }]);
     vi.spyOn(JiraClient.prototype, "createMeta").mockResolvedValue({
-      priorities: [{ id: "7", name: "Top" }, { id: "9", name: "Routine" }], blockers: [], labelsRequired: false,
+      priorities: [{ id: "7", name: "Top" }, { id: "9", name: "Routine" }], blockers: [], labelsRequired: false, labelsAvailable: true,
     });
     vi.spyOn(JiraClient.prototype, "parse").mockImplementation(async queries => queries.map(() => []));
   });

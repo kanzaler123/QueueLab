@@ -1,5 +1,6 @@
 import { fingerprint, type Fields, type FixtureCase, type Issue, type OracleReport, type Policy } from "../../../packages/contracts";
 import { projectScope } from "../../../packages/contracts/template";
+import { engineVersion } from "../../../packages/contracts/run";
 import { check, evaluate, referencedLabels } from "../../../packages/engine";
 import type { JiraClient, JiraMatch } from "../../../packages/jira";
 
@@ -8,6 +9,9 @@ const quoted = (s: string) => JSON.stringify(s);
 export function casesFor(policy: Policy, fields?: Fields): FixtureCase[] {
   if (fields) {
     const { priorityId, labels, otherLabel } = fields;
+    if (fields.statusId !== undefined || fields.resolutionId !== undefined) {
+      throw new Error("Use an existing issue to check a workflow state. Creation cannot set status or resolution.");
+    }
     if (!priorityId || !labels || !check(policy).witnesses.some(w => fingerprint(w.fields) === fingerprint(fields))) {
       throw new Error("Select a current model witness with a creatable priority.");
     }
@@ -27,7 +31,7 @@ export function casesFor(policy: Policy, fields?: Fields): FixtureCase[] {
   })));
 }
 
-export function queriesFor(policy: Policy) {
+export function queriesFor(policy: Policy, issues: Issue[] = []) {
   const { project, issueType, priorities } = policy.domain;
   const [p, q] = priorities;
   const queries = [
@@ -48,6 +52,15 @@ export function queriesFor(policy: Policy) {
     `priority = ${p.id} AND labels = a OR labels = b`,
   );
   if (p && q) queries.push(`priority IN (${p.id}, ${q.id})`, `priority NOT IN (${p.id}, ${q.id})`);
+  if (policy.domain.statuses?.length) {
+    const statuses = policy.domain.statuses;
+    const current = statuses.find(s => s.id === issues[0]?.fields.statusId) ?? statuses[0];
+    const other = statuses.find(s => s.id !== current.id);
+    const values = other ? `${current.id}, ${other.id}` : current.id;
+    queries.push("resolution = Unresolved", "resolution != Unresolved", "resolution IS EMPTY", "resolution IS NOT EMPTY",
+      `status = ${current.id}`, `status = ${quoted(current.name)}`, `status != ${current.id}`,
+      `status IN (${values})`, `status NOT IN (${values})`, "status IS EMPTY", "status IS NOT EMPTY");
+  }
   return [
     ...queries.map((jql, i) => ({ name: `Probe ${i + 1}`, jql })),
     { name: "Scope", jql: policy.scope },
@@ -63,7 +76,7 @@ export function sameCase(expected: FixtureCase, actual: Fields): boolean {
 
 export function matrix(policy: Policy, issues: Issue[], matches: JiraMatch[], pending: boolean,
   diagnostics: string[] = []): OracleReport {
-  const queries = queriesFor(policy);
+  const queries = queriesFor(policy, issues);
   if (!issues.length || matches.length !== queries.length) throw new Error("Incomplete Jira matrix.");
   let differences = 0;
   let unknown = 0;
@@ -84,7 +97,7 @@ export function matrix(policy: Policy, issues: Issue[], matches: JiraMatch[], pe
   const status = pending ? "PENDING_INDEX" : differences ? "JIRA_DISAGREES"
     : unknown || diagnostics.length ? "NOT_CHECKED" : "JIRA_CONFIRMED";
   return {
-    issues, rows, status, differences, unknown, diagnostics,
+    engineVersion, issues, rows, status, differences, unknown, diagnostics,
     policyId: policy.id, policyRevision: policy.revision, policyFingerprint: fingerprint(policy), domain: policy.domain, matrixCases,
     observedAt: new Date().toISOString(), sourceFingerprint: policy.sourceFingerprint,
   };
@@ -101,7 +114,7 @@ export async function runOracle(jira: JiraClient, policy: Policy, ids: string[],
     if (intended && !sameCase(intended, fields)) diagnostics.push(`Issue ${id} differs from the requested fields. Check automation and defaults.`);
     if (fields.priorityId === undefined || !fields.labels) diagnostics.push(`Issue ${id} is missing fields.`);
   }
-  const queries = queriesFor(policy).map(row => row.jql);
+  const queries = queriesFor(policy, issues).map(row => row.jql);
   const { status, matches } = await jira.stableMatch(projectId, ids, queries);
   if (status === "STABLE") {
     for (const [i, queue] of policy.queues.entries()) {
