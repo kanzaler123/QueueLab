@@ -23,4 +23,34 @@ The signed-in account was verified by `forge whoami` using Forge CLI 16.1.0 on N
 
 From `apps/forge`, `forge lint` returned no issues. `forge deploy --environment development` uploaded and validated version 2.0.0. `forge install --environment development --product jira --site <demo-host>` completed. `forge install list` showed the single developer demo installation as up to date, major version 2. No production version was deployed.
 
-This installation confirms packaging and registration only. Queue membership, actual issue fields, JQL equivalence, fixture cleanup, permissions, second-site installation and tool invocation require their own evidence. Follow the [test guide](JUDGE_GUIDE.md) and [oracle protocol](SEMANTICS.md).
+## 2026-12-13 · First real JSM matrix
+
+One restricted Basic IT service management project on the provisioned demo site was used. The agent had browse, administer, create and delete rights. The project and service desk IDs differed. A fresh Forge page listed three native queues. After the owner approved a 20-issue run, the app displayed the target, issue type and every combination. It registered all 20 issues in one batch. The issue type was [System] Service request. See the [test guide](JUDGE_GUIDE.md) and [oracle protocol](SEMANTICS.md).
+
+| Browser export in development 2.0.0 | UTC time | Cells | Differences | Unknown | Meaning |
+| --- | --- | ---: | ---: | ---: | --- |
+| Native, initial | Dec 12 19:09:09 | 840 | 0 | 60 | All 38 probes and the scope agreed. Three unsupported native predicates kept the entire matrix unconfirmed. |
+| Guided drafts, before | Dec 12 19:16:37 | 880 | 0 | 0 | Four priority members and eight general members. Eight issues matched only the fallback. |
+| Guided drafts, first candidate | Dec 12 19:22:22 | 880 | 0 | 0 | All eight gaps closed, no removal, all four protected members retained. |
+
+The initial native queries returned 20 All open, zero Assigned to me and zero Open tasks matches. The JSM queue membership comparison reported no disagreements. The model lacked resolution and other issue type handling in the initial run. Independent, read-only Jira checks then verified all 20 status and resolution readbacks, by-name and by-ID predicates, the Unresolved alias, negative cases, and a separate Task type. One status and a null resolution do not establish general workflow reachability.
+
+The guided policy was saved at revision 1 in KVS. Two model states failed out of 28 (seven priorities times four label classes). The issue-level tests required the first empty-label issue to enter General support, and a VIP issue to enter Priority support and stay outside General support. Only the first expectation failed before the edit. The proposed draft passed all three and all 28 model states. A separate comparison of the two JSON exports joined by issue ID, checked matching read-back fields and native fingerprints and confirmed that only the intended eight issues changed.
+
+The first candidate was kept in the test tab only. A subsequent review found that empty priority could enter the new branch despite being excluded from the configured model. Commit `1728610` checks this case even in the selected project and restricts generated branches to the modeled values. It also adds workflow probes and links a confirmed real issue to its matching abstract case. The revised local build passed 88 tests, ESLint, type checking and five Chromium scenarios.
+
+## 2026-12-13 · Revised JSM comparison
+
+Development 2.1.0 used engine 0.2.0 at `1728610`. Fields, issue IDs, source fingerprints and the 20 distinct test combinations matched between exports. Each comparison used 49 probes, one scope, two target conditions and three draft queues. The third run also included three native observers.
+
+| Export | Dec 12 UTC | Local and Jira agree | Differences | Unknown |
+| --- | --- | ---: | ---: | ---: |
+| Original rules, based on revision 1 | 19:27:54 | 1,100 | 0 | 0 |
+| Revised General support draft, based on revision 2 | 19:35:45 | 1,100 | 0 | 0 |
+| Revision 3 plus native observers | 19:40:25 | 1,140 | 0 | 20 |
+
+Running Jira checks on the Critical / OTHER witness identified an actual matching issue. Revision 2 added the three real issue expectations and reproduced the original failure after reload. Revision 3 saved the corrected draft. It passed 28 of 28 model cases and all three issue expectations. The before/after oracle exports show General support changing from 8 to 16 actual members, Priority support retaining its 4 VIP members, and the fallback still matching all 20. No removals or overlapping business memberships occurred. Only the QueueLab policy was saved. No native queue was edited.
+
+The three native queues also agreed with Jira's queue API. The 20 unknowns are all local predictions for Assigned to me, which uses `currentUser()`. Jira returned zero for that query in this session. The whole mixed matrix stayed unverified. No error or missing cell was treated as a match.
+
+The editor's sticky controls could cover import controls in the JSM frame. A click intended for Include saved the already checked candidate as revision 3. The saved version contained three drafts and no imported queues. The save buttons now follow the form in normal flow. Saving also reads the policy back, refreshes notices and compares the saved and returned fingerprints before checking.

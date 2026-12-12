@@ -1,20 +1,21 @@
 # Local model and Jira evidence
 
-All Jira observations are **pending**. Local tests cover the provisional rules below. The [field reference](https://support.atlassian.com/jira-software-cloud/docs/jql-fields/) and [operator reference](https://support.atlassian.com/jira-software-cloud/docs/jql-operators/) informed the implementation. No Jira result is inferred from those documents.
+The [validation log](VALIDATION.md) records the observed Jira results on one JSM Cloud demo site. Results are limited to the selected project, issue type, actor and observation window. The [field reference](https://support.atlassian.com/jira-software-cloud/docs/jql-fields/) and [operator reference](https://support.atlassian.com/jira-software-cloud/docs/jql-operators/) informed the implementation.
 
-| Area | Local behavior | Remaining site check |
+| Area | Local behavior | Cloud observation or limit |
 | --- | --- | --- |
-| Parser | Atlaskit JQL AST 4.3.2 and parser 3.1.0. Parentheses, AND before OR, quoted values, order retained but excluded from membership | Parse each selected policy and candidate |
-| Labels | Set membership, =, !=, IN, NOT IN, IS EMPTY, IS NOT EMPTY. Exclusions require a nonempty set and no excluded member | Read back case variants, Unicode, empty and mixed sets |
-| Priority | Resolve by exact ID or unambiguous case-folded name. Missing metadata prevents a complete result | Two site priorities and the chosen issue type |
-| Project and type | Fixed to the selected project and issue type. Aliases type and issuetype. Project key, name and ID can resolve | Check site-specific names, IDs and implicit queue scope |
-| Unavailable | Missing reads, unknown literals and unsupported expressions stay unknown. A known conjunct can establish false and a known disjunct can establish true | Check visibility, access errors and per-query errors |
+| Parser | Atlaskit JQL AST 4.3.2 and parser 3.1.0. Parentheses, AND before OR, quoted values, order retained but excluded from membership | Jira accepted the guided policy and compared the same issues with and without ordering. |
+| Labels | Set membership, =, !=, IN, NOT IN, IS EMPTY, IS NOT EMPTY. Exclusions require a nonempty set and no excluded member | Two empty sets, mixed sets, Unicode and three case variants were read back. The three case queries each matched all three variants. |
+| Priority | Resolve by exact ID or unambiguous case-folded name. Missing metadata prevents a complete result | Seven permitted priorities. Real issues used Critical and Highest. The batch included no empty priorities. |
+| Project and type | Fixed to one project and issue type. Type and issuetype resolve against project metadata. | Project key and ID, service request name and ID, and the distinct Task type were checked. |
+| Workflow | Type-specific status IDs and names. Empty or nonempty resolution, including the Unresolved alias. Other resolution names remain unknown. | All 20 issues were Waiting for support with null resolution. No transition, resolved issue or other status was observed in this batch. |
+| Unavailable | Missing reads, unknown literals and unsupported expressions stay unknown. A known conjunct can establish false and a known disjunct can establish true | All 20 local predictions for the native Assigned to me query remained unknown. Jira evaluated the query for the signed-in user. |
 
 The label abstraction stores the subset of all referenced labels and a separate OTHER flag. For a supported literal equality or IN, the referenced subset determines whether the intersection is empty. For an empty test or exclusion, the flag additionally distinguishes an empty set from a set containing only unreferenced labels. AND and OR preserve those distinctions. Consequently all subsets, including mixtures with OTHER, are needed. A literal named OTHER remains a normal label. Scope, targets and both versions of a candidate refine the same domain.
 
-The default state budget is 2,048. For L distinct referenced labels and P priority classes the upper bound is P × 2^(L+1). Unsupported clauses, missing domains, cancellation, no confirmed in-scope states and over-budget runs are UNKNOWN. A confirmed violation may still be displayed. In-scope membership and ordering are separate. No global minimality claim is made.
+The default state budget is 2,048. For L distinct labels and P priority classes the initial bound is P × 2^(L+1). Referencing status multiplies the bound by the number of workflow statuses. Referencing resolution multiplies it by two. The model does not infer which transitions are possible. Unsupported clauses, missing domains, cancellation, no confirmed in-scope states and over-budget runs are UNKNOWN. A confirmed violation may still be displayed. No global minimality claim is made.
 
-The guided domain assumes a nonempty priority drawn from the selected create metadata. It makes no claim about unreachable combinations, historical defaults, customer portal submissions or assignment. Labels compare case-insensitively as a **test hypothesis**. No case equivalence is considered proven until the oracle sees the read-back values. Status, resolution, custom fields, components, functions, SLA/time predicates, history operators, prefix NOT and saved-filter references remain outside the model. Real regression expectations can be observed independently.
+The guided domain assumes a nonempty priority drawn from the selected create metadata. Changes are guarded against other projects, types, priorities and off-domain status values. Create metadata does not establish historical defaults, customer portal submission or assignment. Label case folding is an assumption outside the observed literals. Custom fields, components, functions including `currentUser()`, SLA/time predicates, history operators, prefix NOT and saved-filter references remain outside the model. Real regression expectations can be observed independently.
 
 ## Oracle protocol
 

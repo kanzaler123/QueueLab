@@ -186,7 +186,7 @@ thead, tbody, tr { border: 0; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .queue-edit { border-top: 1px solid var(--border); padding-top: 14px; }
 .queue-edit > textarea, .queue-edit > code { margin-top: 10px; }
-.policy-actions { position: sticky; bottom: 8px; padding-block: 14px; box-shadow: 0 3px 20px #17315614; }
+.policy-actions { padding-block: 14px; box-shadow: 0 3px 20px #17315614; }
 .diff > div { display: flex; flex-direction: column; gap: 7px; }
 .diff code { flex: 1; }
 .change-row { border-top: 1px solid var(--border); padding-top: 14px; }
@@ -254,7 +254,6 @@ dialog::backdrop, .loading { background: #16264255; }
   .matrix .axis { font-size: 11px; }
   .axis svg { width: 10px; }
   .evidence dl { grid-template-columns: 1fr; gap: 6px; }
-  .policy-actions { bottom: 0; }
   .policy-actions button { flex: 1; padding-inline: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {

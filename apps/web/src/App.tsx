@@ -4,7 +4,7 @@ import {
   Play, RefreshCw, SlidersHorizontal, Workflow,
 } from "lucide-react";
 import * as client from "../../../packages/client";
-import type { CheckRun, Fixture, Policy, Witness, Workspace } from "../../../packages/contracts";
+import { fingerprint, type CheckRun, type Fixture, type Policy, type Witness, type Workspace } from "../../../packages/contracts";
 import { Candidate } from "./Candidate";
 import { JiraChecks } from "./JiraChecks";
 import { PolicyEditor } from "./PolicyEditor";
@@ -94,8 +94,16 @@ export function App() {
   function check(next: Policy, save = false, exportResult = false) {
     start(save ? "Saving and checking the policy" : "Checking queue rules", async options => {
       setRun(undefined);
-      const current = save ? await client.save(next) : next;
-      if (save) setWorkspace(previous => previous && { ...previous, policy: current });
+      let current = next;
+      if (save) {
+        const saved = await client.save(next);
+        const refreshed = await client.load(saved.domain.issueType.id);
+        setWorkspace(refreshed);
+        current = refreshed.policy;
+        if (fingerprint(current) !== fingerprint(saved)) {
+          throw new Error("The policy or source changed after saving. Reload the project to review the current version.");
+        }
+      }
       change(current);
       const result = await client.check(current, options);
       setRun(result);

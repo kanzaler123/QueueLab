@@ -4,14 +4,14 @@
 
 | Package | Status | Evidence / next action |
 | --- | --- | --- |
-| P0 Forge / oracle | in_progress | Forge login, registration, official lint, development deployment and installation on the new demo site succeeded. Read the dedicated JSM project's queues and compare the same real issues locally and in Jira. |
-| P1 model | in_progress | Finite label sets, priority mapping, scope, targets, explicit exclusivity and incomplete results tested locally. Verify the provisional semantics on Jira. |
-| P2 Jira | in_progress | Actor-scoped reads, pagination, stable matches, fixture reservation, recovery and cleanup tested with simulated responses. Exercise the live adapter and verify permissions. |
-| P3 storage | in_progress | Versioned policies and source checks implemented. Exercise KVS saves and reload in the installation. |
-| P4 workbench | in_progress | Browser tests pass for the synthetic model. Check the same interface in a JSM queue page. |
-| P5 candidates | in_progress | Local changes are checked for scope and membership. Verify a candidate on affected real issues and protected examples. |
-| P6 fields | blocked | A field needs live context and an independent oracle result before inclusion. |
-| P7 MCP | blocked | Requires the core acceptance checks. |
+| P0 Forge / oracle | done | Development 2.1.0, three native queues, 20 real cases. Both 1,100-cell guided runs agreed. The mixed run explicitly withheld confirmation for an unsupported observer. |
+| P1 model | done | Finite label sets, metadata, workflow scope, targets and explicit exclusivity. See [language and observed limits](SEMANTICS.md). |
+| P2 Jira | in_progress | One real batch, readback and stable matches verified. Negative permission and recovery cases use simulated responses. Verify final deletion and ledger. |
+| P3 storage | done | Three revisions saved in the test project, including a reload with a failing regression. Version conflicts and lost permissions tested locally. |
+| P4 workbench | in_progress | Actual JSM import, confirmed witness and editor exercised. Retest save controls in the embedded page. |
+| P5 candidates | done | Eight real additions, zero removals, four protected VIP issues, all 28 model cases passing for the revised draft. Native editing remains manual. |
+| P6 fields | in_progress | Test single-select context, additional queue rules and the measured enumeration limit. |
+| P7 MCP | in_progress | Read-only tools require the same checks and an authenticated client for acceptance. |
 | P8 distribution | blocked | Requires a production sharing link and an independent site administrator. |
 | P9 submission | in_progress | [Test guide](JUDGE_GUIDE.md) and [demo outline](DEMO_SCRIPT.md) drafted. Public video, listing and submission remain outside development deployment. |
 
