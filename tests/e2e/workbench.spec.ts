@@ -70,6 +70,30 @@ test("lets Jira receive the iframe load event before the workbench starts", asyn
   await expect(page.frameLocator("iframe").locator("#root")).toHaveText("ready");
 });
 
+test("gives a refreshed Jira page its own connection retries", async ({ page }) => {
+  await page.route("**/host", route => route.fulfill({
+    contentType: "text/html",
+    body: '<body><script>const frame = document.createElement("iframe"); frame.src = "/"; document.body.append(frame);</script>',
+  }));
+  await page.route("**/packages/client/index.ts*", route => route.fulfill({
+    contentType: "application/javascript",
+    body: `
+      import * as preview from "./preview.ts";
+      export { check } from "./preview.ts";
+      export function load() {
+        const n = Number(sessionStorage.getItem("attempts")) + 1;
+        sessionStorage.setItem("attempts", String(n));
+        if (n < 4) throw new Error("Failed to establish ready state with product");
+        return preview.load();
+      }
+    `,
+  }));
+  await page.goto("/host");
+  await page.waitForFunction(() => sessionStorage.getItem("attempts") === "2");
+  await page.reload();
+  await expect(page.frameLocator("iframe").getByText("Synthetic preview")).toBeVisible({ timeout: 10000 });
+});
+
 test("handles a failed Jira handshake and continues past a missing receipt in a simulated batch", async ({ page }) => {
   await page.route("**/packages/client/index.ts*", route => route.fulfill({
     contentType: "application/javascript",
@@ -79,7 +103,7 @@ test("handles a failed Jira handshake and continues past a missing receipt in a 
         key: "TEST-" + i, status: "CREATED" }));
       export function load() {
         const attempts = Number(sessionStorage.getItem("handshake"));
-        if (attempts < 2) {
+        if (attempts < 3) {
           sessionStorage.setItem("handshake", String(attempts + 1));
           throw new Error("Failed to establish ready state with product");
         }
@@ -98,7 +122,7 @@ test("handles a failed Jira handshake and continues past a missing receipt in a 
     `,
   }));
   await page.reload();
-  await page.waitForFunction(() => sessionStorage.getItem("handshake") === "2");
+  await page.waitForFunction(() => sessionStorage.getItem("handshake") === "3");
   await expect(page.getByText(/refresh the entire Jira tab/)).toBeVisible();
   await page.getByRole("button", { name: "Reload QueueLab" }).click();
   await page.getByRole("button", { name: "Jira checks" }).click();

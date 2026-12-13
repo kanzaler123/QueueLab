@@ -106,12 +106,14 @@ export function App() {
   useEffect(() => { load(); }, []);
 
   useEffect(() => {
-    const key = "queuelab:bridge-retry";
     try {
-      if (workspace) sessionStorage.removeItem(key);
-      else if (bridgeFailed && !sessionStorage.getItem(key)) {
-        sessionStorage.setItem(key, "1");
-        window.location.reload();
+      const attempts = history.state?.queueLabBridgeRetries ?? 0;
+      if (workspace && attempts) {
+        history.replaceState({ ...history.state, queueLabBridgeRetries: 0 }, "");
+      } else if (bridgeFailed && attempts < 2) {
+        history.replaceState({ ...history.state, queueLabBridgeRetries: attempts + 1 }, "");
+        const timer = window.setTimeout(() => window.location.reload(), attempts ? 8000 : 2000);
+        return () => window.clearTimeout(timer);
       }
     } catch {
       return;
