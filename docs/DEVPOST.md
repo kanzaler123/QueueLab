@@ -4,7 +4,7 @@
 
 **Category** · Apps for Business Teams, for support teams
 
-**Built with** · Atlassian Forge, Jira Service Management, React Custom UI, TypeScript, Atlaskit JQL parser, Jira Cloud REST APIs, Forge KVS
+**Built with** · Atlassian Forge, Jira Service Management, React Custom UI, TypeScript, Atlaskit JQL parser, Jira Cloud REST APIs, Forge KVS, Rovo MCP
 
 ## Inspiration
 
@@ -28,13 +28,17 @@ A TypeScript engine parses JQL and checks a bounded set of field combinations. F
 
 The adapter reads back actual issue fields and queries Jira for membership by ID. It also checks the native queue list when a native queue is included. The screen keeps model results, Jira observations and incomplete checks separate. A source change during the comparison requires a reload.
 
+With site approval, an MCP client can ask QueueLab to read a saved policy, check a candidate or compare it with the current rule. All three tools are read-only. A revision and fingerprint tie the proposal to the policy the caller saw. In our production test, proposing the original filter again would have reopened both gaps. The check and comparison tools reported the same two failures and withheld approval. Their result fingerprints matched the one in the workbench.
+
 ## What the test showed
 
 We created 20 test issues in one dedicated JSM Cloud project. Two business drafts initially covered 12 of them. Changing General support brought all 20 into a business queue, with zero removals and all four protected VIP cases still in Priority support. Across 55 queries on 20 issues, all 1,100 predictions agreed with Jira before the edit and all 1,100 agreed after it.
 
 In a separate four-queue experiment, every issue still had coverage but four VIP cases entered the wrong team queue. A separate native filter used a current-user function. The engine marked 20 predictions unknown and withheld confirmation for that run.
 
-We removed all 20 registered issues and checked that none remained. No native queue was modified. These are controlled test results on one development site. The examples do not measure customer adoption, incident frequency or time savings.
+We repeated the guided test on a fresh production installation with five priorities instead of seven. The second batch also went from 12 to 20 covered issues, with all four protected cases preserved. We removed all 20 test issues from each project and verified cleanup. No native queue was modified.
+
+On a third site, a separate administrator account outside the Forge contributor list installed QueueLab through the same link. The guided example and an edited four-queue case worked without creating issues. The same person controlled both accounts. These tests measure behavior under controlled conditions. They provide no estimate of customer adoption, incident frequency or time savings.
 
 ## What we learned
 
@@ -44,14 +48,13 @@ A valid filter can still break a team's agreement. Empty labels and unrelated la
 
 The current model supports labels, priority, selected project and issue type, limited workflow conditions and standard single-select fields with complete metadata. The default limit is 2,048 states. Unsupported functions, incomplete domains and truncated searches prevent a full model pass. Real results are limited to the issues visible to the caller during the check.
 
-Next we plan to validate multi-select fields and components with a suitable test context, repeat installation on an independent site and observe how administrators maintain regression cases after real changes.
+Next we plan to validate multi-select fields and components with a suitable test context and observe how independent administrators maintain regression cases after real changes.
 
 ## Private release checklist
 
 Remove this section before submitting. The [Codegeist rules](https://codegeist2026.devpost.com/rules) require a working installation link, testing instructions and a public YouTube demonstration. The development URL and private rehearsal files cannot serve as those links.
 
-- Verify and supply a production [Forge Sharing link](https://developer.atlassian.com/platform/forge/distribute-your-apps/#start-sharing-your-app) and the [English installation and test instructions](JUDGE_GUIDE.md).
-- Repeat the complete flow as a non-contributor on a second site, including cleanup. Record the actual release version and any site-specific differences.
-- Complete the [release recording](DEMO_SCRIPT.md), confirm rights and publication approval, and supply the public video URL.
+- Supply the tested [Forge Sharing link](https://developer.atlassian.com/platform/forge/distribute-your-apps/#start-sharing-your-app) in the designated private field and include the [English test instructions](JUDGE_GUIDE.md).
+- Confirm rights and publication approval for the [release recording](DEMO_SCRIPT.md), then supply the public YouTube URL.
 - Leave bonus selections empty unless the corresponding live integration and video evidence are verified.
 - Review the entrant details, eligibility and final permissions before submitting. The deadline is December 22, 2026 at noon Pacific Standard Time, December 23 at 04:00 UTC+8.

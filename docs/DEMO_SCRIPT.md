@@ -1,6 +1,6 @@
-# QueueLab English rehearsal
+# QueueLab English demonstration
 
-Two private cuts use a local example, archived Jira evidence and installed screens from development 2.4.0. The short version is 30 seconds. The walkthrough runs 3:48.52. Both use English narration and captions. The demos use edited screen captures with pointer highlights. Timings refer to the edited recordings.
+The private release cut runs 4:25.88 with English narration and captions. It combines the local example, archived Jira evidence and development screens from the earlier rehearsal with production 2.1.0 workbench captures and recorded MCP results. The separate 30-second rehearsal covers the original model and Jira example.
 
 ## Thirty-second cut
 
@@ -28,8 +28,12 @@ Two private cuts use a local example, archived Jira evidence and installed scree
 | 2:51 | Archived Jira exports | A different fourth draft using Urgency and Impact takes four protected cases. The separate native Assigned to me query yields 20 unknown predictions. |
 | 3:11 | Installed development app | Revision 4 passes 28 model cases. With test issues removed, current Jira regressions remain unverified. |
 | 3:22 | Cleanup receipt | Twenty registered, twenty deleted, zero returned by two independent reads. No native queue changed. |
-| 3:30 | Installation instructions | Open Queues → Apps → QueueLab → Policy on the dedicated site. Start with guided drafts. |
+| 3:30 | Production workbench | Revision 3 on a second service desk passes 20 model cases. Compare the original General support rule with this revision. |
+| 3:39 | Production comparison | The two missing cases return. No Jira regression issues remain after cleanup. |
+| 3:48 | Recorded MCP response summary | The client read the policy, checked the old rule and compared it. The two candidate tools flagged the same two missing cases. |
+| 3:58 | Comparison evidence | The full 64-character fingerprints matched in the workbench and both MCP results. The screen abbreviates them for readability. |
+| 4:07 | Installation instructions | Use the private installation link. Open Queues → Apps → QueueLab → Policy on the dedicated site. Start with guided drafts. |
 
 The local example uses High and Normal. The Cloud batch used Critical and Highest. The Jira comparison screens replay the original exported rows in the app's table component. The evidence covers those test issues at the recorded times. See the [validation log](VALIDATION.md) for the versions, exact scope and cleanup.
 
-Before public release, verify the [independent installation](JUDGE_GUIDE.md#independent-site-installation), record it against the release build and replace the development-only closing instructions. Check that all visible data can be shared and that rights to footage and narration are cleared. Include MCP only after live acceptance. Keep the final public video under five minutes and verify its link when signed out.
+The production comparison uses the same rule as the two live MCP calls. The tools were invoked before recording the UI comparison. The video shows their recorded results. Before public release, confirm permission to share the visible material and narration. Verify the public YouTube link while signed out. Keep the installation URL private.

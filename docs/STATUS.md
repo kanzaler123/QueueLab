@@ -11,8 +11,8 @@
 | P4 workbench | done | Actual JSM import, confirmed witness, four-queue edit, save, reload and cleanup in the embedded workbench. |
 | P5 candidates | done | Eight real additions, zero removals, four protected VIP issues, all 28 model cases passing for the revised draft. Native editing remains manual. |
 | P6 fields | blocked | Single-select and four-queue cases verified in development 2.2.0. Enumeration benchmark recorded. A positive multi-select or component example would require data outside the approved batch. |
-| P7 MCP | blocked | Three read-only tools deployed to development 2.3.0. Local parity and authorization tests passed. External access is disabled. Production discovery and OAuth calls remain unverified. |
-| P8 distribution | blocked | Requires a production sharing link and an independent site administrator. |
-| P9 submission | in_progress | [English entry](DEVPOST.md), [test guide](JUDGE_GUIDE.md) and [private walkthrough](DEMO_SCRIPT.md) drafted. The release recording, public video and submission are pending. |
+| P7 MCP | live tools verified | A temporary OAuth client discovered and called all three read-only tools on production 2.1.0. Check and compare agreed on two new failures. External access was switched off after the test. |
+| P8 distribution | partially verified | Two production Sharing installs. A non-contributor administrator tested an empty site. A separate site covered 20 real test issues and cleanup. Both accounts belong to one operator. |
+| P9 submission | in_progress | [English entry](DEVPOST.md), [test guide](JUDGE_GUIDE.md), [video outline](DEMO_SCRIPT.md) and a private 4:25.88 video prepared. Public YouTube upload and Devpost submission are pending. |
 
-Development 2.6.0 is installed on the single demo site. The reloaded policy uses engine 0.3.1 and passes 28/28 model cases. No current Jira regression is claimed after cleanup. No production release, app sharing or bonus has been asserted.
+Development 2.8.0 and production 2.2.0 use engine 0.4.0 at `9cdd5ae`. The last change adds one retry for a failed initial Jira connection. Direct navigation can still stall before the app appears. Open a native queue, then select QueueLab in the sidebar. The installation link is shared privately. No current Jira regression is claimed after cleanup.

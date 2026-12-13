@@ -1,6 +1,6 @@
 # Local model and Jira evidence
 
-The [validation log](VALIDATION.md) records the observed Jira results on one JSM Cloud demo site. Results are limited to the selected project, issue type, actor and observation window. The [field reference](https://support.atlassian.com/jira-software-cloud/docs/jql-fields/) and [operator reference](https://support.atlassian.com/jira-software-cloud/docs/jql-operators/) informed the implementation.
+The table describes the original JSM Cloud development site. The [validation log](VALIDATION.md) covers that site and two production installations. Results are limited to the selected project, issue type, actor and observation window. The [field reference](https://support.atlassian.com/jira-software-cloud/docs/jql-fields/) and [operator reference](https://support.atlassian.com/jira-software-cloud/docs/jql-operators/) informed the implementation.
 
 | Area | Local behavior | Cloud observation or limit |
 | --- | --- | --- |

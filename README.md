@@ -4,7 +4,7 @@
 
 QueueLab is an Atlassian Forge app for Jira Service Management Cloud. Service desk administrators can compare queue filters, specify which teams must see each kind of request, and check a proposed change against both generated cases and real Jira issues.
 
-Built for [Codegeist 2026](https://codegeist2026.devpost.com/) in the **Apps for Business Teams** category. The app has been tested on a development site. [Production sharing is pending](docs/STATUS.md).
+Built for [Codegeist 2026](https://codegeist2026.devpost.com/) in the **Apps for Business Teams** category. One operator used two administrator accounts to install the [production app](docs/STATUS.md) on two fresh JSM sites through a privately shared link.
 
 [Try it locally](#try-it-locally) · [Install and test in Jira](docs/JUDGE_GUIDE.md) · [Validation results](docs/VALIDATION.md)
 

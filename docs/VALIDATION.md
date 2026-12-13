@@ -2,6 +2,43 @@
 
 Dates use UTC+8. Local assertions and live observations are recorded separately. No API tokens, tenant IDs or user profiles are needed to reproduce these steps.
 
+## 2026-12-13 · Production sharing and the 0.4.0 engine
+
+The first production deployment, 2.0.0 at `c6bff50`, was installed through the same Sharing link on two new JSM Cloud sites. The link stays private. A separate agent operated the second installation with a distinct Atlassian account outside the Forge contributor list. Both accounts were controlled by one person.
+
+| Site and actor | Live observations |
+| --- | --- |
+| Site administrator with Forge access | Three native queues, five priorities, 18 of 20 guided cases initially passing and 20 of 20 after revision. A custom four-queue edit produced two ownership failures in 40 cases. |
+| Same site, 20 managed test issues | Across 55 queries per issue, the original export and the revised on-screen matrix each had 1,100 agreements. Jira fields were read back unchanged. Business coverage increased from 12 to 20. All four protected VIP issues stayed in Priority support. No native queue was edited. |
+| Cleanup | All 20 registered issues had deletion receipts. The ledger had no active rows, a project search was empty and a separate read of every ID returned 404 with project access intact. The saved revision retained no test issue expectations. |
+| Non-contributor administrator | Installation succeeded. The first embedded connection needed a full Jira tab refresh. Four native queues appeared. Guided drafts passed 18 of 20 cases and an edited policy passed 38 of 40 with the expected ownership failures. No shared save or issue writes. Project issue counts were zero before and after. |
+
+The non-contributor test covers installation and a clean project. The full issue lifecycle was observed separately on the first production site. Neither site was uninstalled.
+
+The integrated release at [`163c2f9`](https://github.com/kanzaler123/QueueLab/commit/163c2f98cb2d28fbd8eebff2c1f48929d35f43dd) passed 108 automated tests, eight Playwright tests, lint, type checking, the production build and Forge lint. [Clean Linux CI](https://github.com/kanzaler123/QueueLab/actions/runs/49084313539) repeated the npm checks. A 50-queue report with 1,024 states exceeded 4.8 MB uncompressed. The client decoded every trace and all four failures. Simulations covered a lost cleanup receipt, inaccessible issues, continued batch cleanup, connection recovery and candidate retention after editing samples. The outage and storage failures were simulated locally.
+
+Engine 0.4.0 replayed six archived Jira observations from the development and first production sites. Of 6,960 cells, 6,940 agreed and 20 remained unknown for the native current-user query. There were no disagreements. The revised production replay used the recorded matrix, original field snapshots and verified unchanged issue order. This replay did not call Jira or exercise the new JQL operators against live issues.
+
+Development 2.7.0 loaded saved revision 4 with 28 of 28 model cases passing. Additional status metadata prompted a review of the saved domain. Production 2.1.0 was deployed with the existing sharing configuration. The first production site's Connected apps page showed 2.1.0 as up to date.
+
+### Production MCP checks
+
+A temporary local client used OAuth with PKCE and the app-specific Forge MCP endpoint on the first production site. The consent screen showed Read and Search. The client discovered and invoked all three tools. `queuelab_get_policy` returned saved revision 3, engine 0.4.0 and three queues. The candidate restored the original General support filter for comparison only.
+
+`queuelab_check_candidate` and `queuelab_compare_candidate` returned identical result fingerprints, two failing model cases and `safe: false`. The comparison removed two model cases, added none and reported zero changes outside the scope. Both tools reported zero observed issues and `NOT_CHECKED`. The client requested revocation of both tokens, received HTTP 200 for each request and exited. Administration showed external access disabled after the test.
+
+After a page refresh, Administration still showed external exposure disabled. The production workbench loaded revision 3 with 20 of 20 passing model cases. Comparing the identical old filter in the UI produced the same 64-character fingerprint as both tools, two new failures and no changes outside the scope. The missing cases had the first priority with empty labels or only unreferenced labels. Copy and apply stayed disabled. No policy or native filter was saved.
+
+Direct navigation sometimes left Jira showing loading bars with a zero-height embedded frame. The console reported a Forge readiness failure. Opening a native queue first and reselecting QueueLab from the sidebar restored the production workbench. The app cannot display a recovery button while Jira hides the frame.
+
+### Connection recovery and release materials
+
+Commit `9cdd5ae` added one automatic reload of the app frame on an initial Forge readiness error. The per-tab retry flag clears when the project loads. The [CI run](https://github.com/kanzaler123/QueueLab/actions/runs/49088038361) passed. Playwright simulated two consecutive failures, confirmed the retry stopped and recovered using the manual button. Development 2.8.0 and production 2.2.0 were deployed. A stalled host page or an undelivered script can prevent the retry from running.
+
+On the first production site a fresh tab reload fetched the 2.2.0 script (`index-DKKnd_Tz.js`) but the frame stayed at zero height after a handshake timeout. Opening **All open** and then **QueueLab** in the sidebar loaded the same script and displayed revision 3. **Run check** passed 20 of 20 model cases. The saved metadata warning remained because the policy was not saved again. There were no regression samples and Jira remained unverified. No issues were created or deleted during this recheck.
+
+The private English release video runs 265.88 seconds at 1920 × 1080, 25 fps. The audio stream has the same duration. Decoding, timing and sampled frames were checked, including the production workbench, tool summary, comparison fingerprints and private installation instructions. The recording uses production 2.1.0 for the UI and MCP comparison. No public video or Devpost submission was made.
+
 ## 2026-12-13 · Integrated baseline
 
 Local main at `4e1240d` includes the model, Jira adapter, resolver and UI. The Playwright configuration was exercised in the working tree before its first commit.
