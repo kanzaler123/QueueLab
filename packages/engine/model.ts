@@ -1,5 +1,5 @@
 import {
-  fingerprint,
+  fingerprint, maxJqlLength,
   type Analysis, type Comparison, type Domain, type EngineOptions, type Fields, type Policy,
   type SelectField, type StatusOption, type Violation, type Witness,
 } from "../contracts";
@@ -606,10 +606,14 @@ export function suggest(policy: Policy, queueId: string, witness: Witness): stri
 
   for (const body of candidates) {
     const jql = body + suffix;
+    if (jql.length > maxJqlLength) continue;
     if (compile(jql, domain).test(witness.fields).match !== add) continue;
     const result = compare(policy, queueId, jql);
     if (result.after.model.complete && !result.newFailures.length && (result.outsideScopeCount ?? result.outsideScope.length) === 0) {
       return jql;
     }
+  }
+  if (candidates.length && candidates.every(body => body.length + suffix.length > maxJqlLength)) {
+    throw new Error(`The suggested JQL exceeds ${maxJqlLength} characters. Shorten the filter or edit the candidate manually.`);
   }
 }

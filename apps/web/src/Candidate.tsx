@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, Copy, ExternalLink, GitCompareArrows, RefreshCw, WandSparkles } from "lucide-react";
 import * as client from "../../../packages/client";
-import type { CandidateResult, Domain, Fields, Policy, Witness } from "../../../packages/contracts";
+import { maxJqlLength, type CandidateResult, type Domain, type Fields, type Policy, type Witness } from "../../../packages/contracts";
 import { Badge, CopyButton, JiraBadge, Notice, count, labelName, priorityName, workflowName, type StartTask } from "./ui";
 
 const PAGE_LIMIT = 50;
@@ -133,8 +133,12 @@ function initialQueueFor(policy: Policy, item?: Witness): string {
   return "";
 }
 
+export type CandidateDraft = { policy: Policy; queueId: string; jql: string };
+
 type Props = {
   policy: Policy;
+  draft?: CandidateDraft;
+  setDraft: (draft: CandidateDraft) => void;
   synthetic: boolean;
   item?: Witness;
   start: StartTask;
@@ -142,16 +146,14 @@ type Props = {
   recheck: (id: string, jql: string) => void;
 };
 
-export function Candidate({ policy, synthetic, item, start, stage, recheck }: Props) {
-  const defaultId = initialQueueFor(policy, item);
-  const defaultQueue = policy.queues.find(q => q.id === defaultId);
-  const [queueId, setQueueId] = useState(defaultId);
-  const [jql, setJql] = useState(defaultQueue?.jql ?? "");
+export function Candidate({ policy, draft, setDraft, synthetic, item, start, stage, recheck }: Props) {
+  const queueId = draft?.queueId ?? initialQueueFor(policy, item);
   const [result, setResult] = useState<CandidateResult>();
   const [copied, setCopied] = useState(false);
   const queue = policy.queues.find(q => q.id === queueId);
-  const update = (next: string) => {
-    setJql(next);
+  const jql = draft?.jql ?? queue?.jql ?? "";
+  const update = (next: string, id = queueId) => {
+    setDraft({ policy, queueId: id, jql: next });
     setCopied(false);
     setResult(undefined);
   };
@@ -171,14 +173,16 @@ export function Candidate({ policy, synthetic, item, start, stage, recheck }: Pr
         <label>Queue to change
           <select value={queueId} onChange={event => {
             const next = policy.queues.find(q => q.id === event.target.value);
-            setQueueId(next?.id ?? "");
-            update(next?.jql ?? "");
+            update(next?.jql ?? "", next?.id ?? "");
           }}>
             <option value="">Select a queue</option>
             {policy.queues.map(q => <option key={q.id} value={q.id}>{q.name} · {q.role}</option>)}
           </select>
         </label>
         {queue && <>
+          {draft && draft.policy !== policy && !result && <Notice tone="info">
+            The policy changed. Your candidate JQL is preserved. Compare again to check its impact.
+          </Notice>}
           <div className="field-grid diff">
             <div>
               <h3>{queue.kind === "native" ? "Current Jira JQL" : "Current draft JQL"}</h3>
@@ -189,6 +193,7 @@ export function Candidate({ policy, synthetic, item, start, stage, recheck }: Pr
             </label>
           </div>
           {jql.trim() && jql !== queue.jql && <JqlDiff before={queue.jql} after={jql} />}
+          {jql.length > maxJqlLength && <Notice tone="warning">Shorten the candidate to {maxJqlLength} characters.</Notice>}
           <div className="row wrap end">
             {item && item.violations.length > 0 && <button onClick={() => start("Generating a candidate", async ({ signal }) => {
               const next = await client.suggest(policy, queueId, item);
@@ -196,7 +201,7 @@ export function Candidate({ policy, synthetic, item, start, stage, recheck }: Pr
               if (!next) throw new Error("No supported suggestion for this queue and case. Edit the candidate JQL manually.");
               update(next);
             })}><WandSparkles />Suggest JQL</button>}
-            <button className="primary" disabled={!jql.trim() || jql === queue.jql} onClick={() => {
+            <button className="primary" disabled={!jql.trim() || jql === queue.jql || jql.length > maxJqlLength} onClick={() => {
               setResult(undefined);
               start("Comparing queue membership", async options => setResult(await client.compare(policy, queueId, jql, options)));
             }}><GitCompareArrows />Compare candidate</button>

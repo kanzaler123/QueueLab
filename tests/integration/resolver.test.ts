@@ -90,6 +90,33 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     await expect(invoke("save", { policy })).rejects.toThrow(/domain/);
   });
 
+  it("returns all queue traces to the client within the response budget for 1,024 states and 50 queues", async () => {
+    const policy = await guided();
+    policy.requireFallback = false;
+    policy.targets = [];
+    policy.exclusive = [];
+    policy.queues = Array.from({ length: 50 }, (_, i) => ({
+      id: `draft-${i}`, name: `Queue ${i}`, kind: "draft", role: "business",
+      jql: "labels IN (alpha, beta, gamma, delta, epsilon, zeta, eta, theta)",
+    }));
+    const wire = await invoke<{ gzip: string }>("check", { policy });
+    expect(wire.gzip).toBeTruthy();
+    expect(Buffer.byteLength(JSON.stringify(wire))).toBeLessThan(4_800_000);
+    vi.stubGlobal("window", { self: {}, top: {} });
+    vi.doMock("@forge/bridge", () => ({ makeInvoke: () => async () => wire }));
+    try {
+      const client = await import("../../packages/client");
+      const run = await client.check(policy);
+      expect(Buffer.byteLength(JSON.stringify(run))).toBeGreaterThan(4_800_000);
+      expect(run.states).toHaveLength(1024);
+      expect(run.witnesses).toHaveLength(4);
+      expect(run.states.every(state => Object.keys(state.matches).length === 50)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.doUnmock("@forge/bridge");
+    }
+  });
+
   it("checks administration on save, blocks concurrent revision writes and preserves the original author", async () => {
     const policy = await guided();
     const denied = project();
@@ -105,16 +132,16 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     await expect(invoke("check", { policy: saved })).rejects.toThrow(/revision/);
   });
 
-  it("reads a committed revision even after an interrupted index update and heals the hint pointer", async () => {
+  it("reads a committed revision after an interrupted index update without writing during reads", async () => {
     const store = new Storage("74", "owner");
     const p = { ...await guided(), revision: 1 };
     storage.set(`policy:${p.id}:1`, p);
     expect(await store.latest(p.id)).toEqual(p);
-    expect(storage.get(`policy:${p.id}`)).toBe(1);
+    expect(storage.has(`policy:${p.id}`)).toBe(false);
     await expect(store.save(p)).rejects.toThrow(/conflict/);
   });
 
-  it("sets a TTL on deleted fixture receipts and removes stale issue expectations", async () => {
+  it("retains deleted fixture receipts and removes stale issue expectations", async () => {
     const store = new Storage("74", "owner");
     const record = {
       runId: "run-ttl1", index: 0, issueId: "777", status: "CREATED" as const,
@@ -124,8 +151,8 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     expect((await store.expected(["777"])).get("777")).toEqual({ priorityId: "7", labels: ["VIP"] });
     await store.put({ ...record, status: "DELETED" });
     expect((await store.expected(["777"])).size).toBe(0);
-    const receiptKey = [...ttls.keys()].find(k => k.endsWith("run-ttl1:0"))!;
-    expect(ttls.get(receiptKey)).toEqual({ value: 7, unit: "DAYS" });
+    expect((await store.get(record.runId, 0))?.status).toBe("DELETED");
+    expect(ttls.size).toBe(0);
   });
 
   it("preserves regression IDs on transient rate-limit errors, short-circuits parse failures, and allows no-op refactoring candidates", async () => {

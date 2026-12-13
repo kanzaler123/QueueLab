@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { route, type Route } from "@forge/api";
-import type { Fields, Issue, Option, Queue, SelectField, StatusOption } from "../contracts";
+import type { Fields, Fixture, Issue, Option, Queue, SelectField, StatusOption } from "../contracts";
 import { complete, JiraError, JiraHttp, mapConcurrent, numeric, valid, wait } from "./http";
 
 export { JiraError };
@@ -23,12 +23,8 @@ export type FixtureInput = {
   runId: string;
   index: number;
 };
-export type FixtureRecord = FixtureInput & {
+export type FixtureRecord = FixtureInput & Fixture & {
   actorAccountId: string;
-  summary: string;
-  status: "RESERVED" | "CREATED" | "DELETED";
-  issueId?: string;
-  key?: string;
 };
 export interface FixtureLedger {
   reserve(record: FixtureRecord): Promise<boolean>;
@@ -499,18 +495,33 @@ export class JiraClient extends JiraHttp {
 
   async cleanupFixture(
     projectId: string, runId: string, index: number, actorAccountId: string, ledger: FixtureLedger,
-    knownPermissions?: JiraPermissions,
+    knownPermissions?: JiraPermissions, confirmDeletedKey?: string,
   ): Promise<FixtureRecord> {
     const record = await this.registration(projectId, runId, index, actorAccountId, ledger);
     if (record.status === "DELETED") return record;
-    valid(record.status === "CREATED" && record.issueId, "Resolve this reservation before cleanup.");
+    valid((record.status === "CREATED" || record.status === "DELETING") && record.issueId,
+      "Resolve this reservation before cleanup.");
     const perms = knownPermissions ?? await this.permissions(projectId);
     if (!perms.browse || !perms.delete) {
       throw new JiraError("DENIED", "Browse Projects and Delete Issues permissions required.");
     }
-    await this.verifyFixture(record, record.issueId);
+    if (confirmDeletedKey !== undefined) {
+      valid(record.status === "DELETING" && perms.admin && record.key && record.key === confirmDeletedKey,
+        "A project administrator must confirm the exact pending issue key.");
+      try {
+        await this.verifyFixture(record, record.issueId);
+        throw new JiraError("INVALID", "The issue still exists. Review cleanup to retry deletion.");
+      } catch (error) {
+        if (!(error instanceof JiraError && error.status === 404)) throw error;
+      }
+      const receipt: FixtureRecord = { ...record, status: "DELETED", deletionConfirmedByAdmin: true };
+      await ledger.put(receipt);
+      return receipt;
+    }
+    const key = await this.verifyFixture(record, record.issueId);
+    if (record.status === "CREATED") await ledger.put({ ...record, key, status: "DELETING" });
     await this.request(route`/rest/api/3/issue/${record.issueId}?deleteSubtasks=false`, undefined, "delete");
-    const saved: FixtureRecord = { ...record, status: "DELETED" };
+    const saved: FixtureRecord = { ...record, key, status: "DELETED" };
     await ledger.put(saved);
     return saved;
   }

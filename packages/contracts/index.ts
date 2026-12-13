@@ -1,6 +1,8 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 
+export const maxJqlLength = 4096;
+
 export function fingerprint(value: unknown): string {
   const json = JSON.stringify(value, (_, item) =>
     item && typeof item === "object" && !Array.isArray(item)
@@ -158,7 +160,8 @@ export type Fixture = FixtureCase & {
   issueTypeId: string;
   runId: string;
   index: number;
-  status: "RESERVED" | "CREATED" | "DELETED";
+  status: "RESERVED" | "CREATED" | "DELETING" | "DELETED";
+  deletionConfirmedByAdmin?: true;
   summary: string;
   issueId?: string;
   key?: string;

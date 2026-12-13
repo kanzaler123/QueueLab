@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { makeResolver, type Request } from "@forge/resolver";
 import type { Policy } from "../../../packages/contracts";
 import type { Methods } from "../../../packages/contracts/api";
@@ -18,9 +19,13 @@ function authorized(context: Request["context"], policy: Policy) {
 }
 
 function bounded<T>(result: T) {
-  requireInput(Buffer.byteLength(JSON.stringify(result)) < 4_800_000,
+  const limit = 4_800_000;
+  const json = JSON.stringify(result);
+  if (Buffer.byteLength(json) < limit) return result;
+  const compressed = { gzip: gzipSync(json).toString("base64") };
+  requireInput(Buffer.byteLength(JSON.stringify(compressed)) < limit,
     "The result is too large to return. Narrow the policy scope and run again.");
-  return result;
+  return compressed;
 }
 
 export const handler = makeResolver<Methods>({
@@ -126,10 +131,10 @@ export const handler = makeResolver<Methods>({
     return record;
   },
 
-  async cleanupFixture({ context, payload: { runId, index } }) {
+  async cleanupFixture({ context, payload: { runId, index, confirmDeletedKey } }) {
     const { actor, projectId, jira, store } = session(context);
     const project = await jira.importProject(projectId, { includeQueues: false });
-    return jira.cleanupFixture(projectId, runId, index, actor, store, project.permissions);
+    return jira.cleanupFixture(projectId, runId, index, actor, store, project.permissions, confirmDeletedKey);
   },
 
   async recoverFixture({ context, payload: { runId, index, issueId } }) {

@@ -22,17 +22,13 @@ export class Storage implements FixtureLedger {
 
   async latest(id: string) {
     const key = `policy:${id}`;
-    const hint = (await kvs.get<number>(key)) ?? 0;
-    let revision = hint;
+    let revision = (await kvs.get<number>(key)) ?? 0;
     let policy = revision ? await kvs.get<Policy>(`${key}:${revision}`) : undefined;
     if (revision && !policy) throw new Error("Could not read the saved revision.");
     // A writer may have been interrupted between inserting the revision and advancing the hint.
     for (;;) {
       const next = await kvs.get<Policy>(`${key}:${revision + 1}`);
-      if (!next) {
-        if (revision > hint) await kvs.set(key, revision).catch(() => undefined);
-        return policy;
-      }
+      if (!next) return policy;
       policy = next;
       revision++;
     }
@@ -77,7 +73,7 @@ export class Storage implements FixtureLedger {
     const issueKey = `issue:${this.prefix}:${record.issueId}`;
     if (record.status === "DELETED") {
       await kvs.transact()
-        .set(this.key(record.runId, record.index), record, undefined, { ttl: { value: 7, unit: "DAYS" } })
+        .set(this.key(record.runId, record.index), record)
         .delete(issueKey)
         .execute();
       return;

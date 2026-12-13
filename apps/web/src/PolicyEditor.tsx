@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Plus, Save, Play, Trash2 } from "lucide-react";
 import type { Domain, Policy, Queue, Workspace } from "../../../packages/contracts";
 import type { CompiledQuery } from "../../../packages/engine";
@@ -66,16 +66,6 @@ function Membership({ queues, queueId, expected, change, remove }: {
 export function PolicyEditor({ workspace, policy, change, submit, loadType, discard, dirty, note }: Props) {
   const { queues, exclusive, targets, regressions, domain } = policy;
   const [compiler, setCompiler] = useState<CompileFn>();
-  const keyMap = useRef(new WeakMap<object, string>());
-  const keySeq = useRef(0);
-  const stableKey = (item: object) => {
-    let id = keyMap.current.get(item);
-    if (!id) {
-      id = `row-${++keySeq.current}`;
-      keyMap.current.set(item, id);
-    }
-    return id;
-  };
 
   useEffect(() => {
     let active = true;
@@ -184,7 +174,7 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
           <button type="button" onClick={() => update({ exclusive: [...exclusive, []] })}><Plus />Add group</button>
         </div>
         <p className="muted">Overlap is allowed by default. A request can match at most one queue in each group.</p>
-        {exclusive.map((group, i) => <div key={stableKey(group)} className="row wrap queue-edit">
+        {exclusive.map((group, i) => <div key={i} className="row wrap queue-edit">
           {queues.map(q => <label className="check" key={q.id}>
             <input type="checkbox" checked={group.includes(q.id)}
               onChange={event => update({ exclusive: exclusive.map((g, j) => j !== i ? g :
@@ -203,7 +193,7 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
           </button>
         </div>
         <p className="muted">Choose the queue that must include or exclude each subset of in-scope requests.</p>
-        {targets.map((target, i) => <div className="stack" key={stableKey(target)}>
+        {targets.map((target, i) => <div className="stack" key={i}>
           <div className="row wrap">
             <input className="grow code" required aria-label="When JQL" placeholder="When JQL" value={target.when}
               onChange={event => update({ targets: targets.map((t, j) => i === j ? { ...t, when: event.target.value } : t) })} />
@@ -221,7 +211,7 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
         </div>
         <p className="muted">{workspace.mode === "jira" ? "Use the numeric ID of a Jira issue you can read in this project."
           : "Synthetic samples only. 9001 has High priority and the VIP label. 9002 has Normal priority and no labels."}</p>
-        {regressions.map((regression, i) => <div className="row wrap" key={stableKey(regression)}>
+        {regressions.map((regression, i) => <div className="row wrap" key={i}>
           <input required className="grow" pattern="[1-9][0-9]*" aria-label="Issue ID" placeholder="Issue ID" value={regression.issueId}
             onChange={event => update({ regressions: regressions.map((r, j) => i === j ? { ...r, issueId: event.target.value } : r) })} />
           <Membership queues={queues} {...regression}

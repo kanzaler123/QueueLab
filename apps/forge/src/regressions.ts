@@ -1,4 +1,4 @@
-import { fingerprint, type History, type JiraStatus, type Policy } from "../../../packages/contracts";
+import { fingerprint, maxJqlLength, type History, type JiraStatus, type Policy } from "../../../packages/contracts";
 import { engineVersion } from "../../../packages/contracts/run";
 import { compare, compile, referencedSelects } from "../../../packages/engine";
 import type { JiraClient } from "../../../packages/jira";
@@ -6,11 +6,11 @@ import { type openPolicy, regressionIds, requireInput } from "./policy";
 
 export async function reviewCandidate({ jira, fresh }: Awaited<ReturnType<typeof openPolicy>>,
   policy: Policy, queueId: string, jql: string) {
-  requireInput(typeof jql === "string" && jql.trim() && jql.length <= 4096, "Enter a candidate up to 4096 characters.");
+  requireInput(typeof jql === "string" && jql.trim() && jql.length <= maxJqlLength,
+    `Enter a candidate up to ${maxJqlLength} characters.`);
   requireInput(policy.queues.some(q => q.id === queueId), "Choose a queue in this policy.");
   const raw = compare(policy, queueId, jql);
-  // Strip bulky per-state snapshots and queue-trace maps unused by Candidate UI or MCP tools
-  // so responses stay well below Forge's 4.8 MB limit even near maxStates = 2,048.
+  // Candidate UI and MCP tools only use witness fields and violations.
   const compactWitness = <T extends { matches: Record<string, unknown> }>(w: T): T => ({ ...w, matches: {} });
   const result = {
     ...raw,

@@ -316,6 +316,33 @@ describe("Jira fixture ledger", () => {
       .toMatchObject({ status: "CREATED", issueId: "12" });
   });
 
+  it("requires a durable pending receipt before deleting and reconciles a lost final receipt only with admin confirmation", async () => {
+    const ledger = memoryLedger();
+    const record = await scripted(permissions(), metadata, response({ id: "12", key: "INC-12" }, 201))
+      .client.createFixture(input, "agent", ledger);
+    const admin = { browse: true, delete: true, create: true, admin: true };
+    const { client, calls } = scripted(identity(record.summary), identity(record.summary), response(null, 204),
+      response({}, 404), response({}, 403), identity(record.summary), response({}, 404));
+    const cleanup = (key?: string, perms = admin) =>
+      client.cleanupFixture("37", input.runId, 0, "agent", ledger, perms, key);
+    const put = ledger.put;
+    ledger.put = vi.fn().mockRejectedValueOnce(new Error("before delete"))
+      .mockImplementationOnce(put).mockRejectedValueOnce(new Error("lost receipt")).mockImplementation(put);
+    await expect(cleanup()).rejects.toThrow("before delete");
+    expect(calls.some(c => c.method === "DELETE")).toBe(false);
+    await expect(cleanup("INC-12")).rejects.toMatchObject({ code: "INVALID" });
+    await expect(cleanup()).rejects.toThrow("lost receipt");
+    await expect(cleanup()).rejects.toMatchObject({ status: 404 });
+    await expect(cleanup("INC-11")).rejects.toMatchObject({ code: "INVALID" });
+    await expect(cleanup("INC-12", { ...admin, admin: false })).rejects.toMatchObject({ code: "INVALID" });
+    await expect(cleanup("INC-12")).rejects.toMatchObject({ status: 403 });
+    await expect(cleanup("INC-12")).rejects.toThrow(/still exists/);
+    expect((await ledger.get(input.runId, 0))?.status).toBe("DELETING");
+    await expect(cleanup("INC-12")).resolves.toMatchObject({ status: "DELETED", deletionConfirmedByAdmin: true });
+    await expect(cleanup()).resolves.toMatchObject({ status: "DELETED" });
+    expect(calls.filter(c => c.method === "DELETE")).toHaveLength(1);
+  });
+
   it("refuses a different actor, project, creator or marker; failed deletes keep IDs for manual cleanup", async () => {
     const ledger = memoryLedger();
     const record = await scripted(permissions(), metadata, response({ id: "12", key: "INC-12" }, 201))
@@ -333,7 +360,7 @@ describe("Jira fixture ledger", () => {
     await expect(cleanup()).rejects.toMatchObject({ code: "DENIED" });
     await expect(cleanup()).rejects.toMatchObject({ code: "DENIED" });
     await expect(cleanup()).rejects.toMatchObject({ code: "RATE_LIMITED" });
-    expect(await ledger.get(input.runId, 0)).toEqual(record);
+    expect(await ledger.get(input.runId, 0)).toEqual({ ...record, status: "DELETING" });
     expect(calls.filter(c => c.method === "DELETE")).toHaveLength(1);
     expect((await cleanup()).status).toBe("DELETED");
     expect(calls.at(-1)).toMatchObject({ method: "DELETE", path: "/rest/api/3/issue/12?deleteSubtasks=false" });

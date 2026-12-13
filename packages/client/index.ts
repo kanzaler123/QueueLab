@@ -1,4 +1,4 @@
-import type { Methods } from "../contracts/api";
+import type { Methods, ReportResponse } from "../contracts/api";
 import type { EngineOptions, Fields, FixturePlan, Policy, Witness } from "../contracts";
 export { template } from "../contracts/template";
 
@@ -7,6 +7,13 @@ async function bridge() {
   if (local) throw new Error("This operation needs a Jira Cloud test project.");
   const { makeInvoke } = await import("@forge/bridge");
   return makeInvoke<Methods>();
+}
+
+async function unpack<T extends object>(result: ReportResponse<T>): Promise<T> {
+  if (!("gzip" in result)) return result;
+  const bytes = Uint8Array.from(atob(result.gzip), c => c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).json();
 }
 
 export async function load(issueTypeId?: string, fixtureRuns?: string[]) {
@@ -22,7 +29,7 @@ export async function save(policy: Policy) {
 export async function check(policy: Policy, options?: EngineOptions) {
   options?.signal?.throwIfAborted();
   if (local) return (await import("./preview")).check(policy, options);
-  const result = await (await bridge())("check", { policy });
+  const result = await unpack(await (await bridge())("check", { policy }));
   options?.signal?.throwIfAborted();
   return result;
 }
@@ -30,7 +37,7 @@ export async function check(policy: Policy, options?: EngineOptions) {
 export async function compare(policy: Policy, queueId: string, jql: string, options?: EngineOptions) {
   options?.signal?.throwIfAborted();
   if (local) return (await import("./preview")).compare(policy, queueId, jql, options);
-  const result = await (await bridge())("compare", { policy, queueId, jql });
+  const result = await unpack(await (await bridge())("compare", { policy, queueId, jql }));
   options?.signal?.throwIfAborted();
   return result;
 }
@@ -40,10 +47,11 @@ export async function suggest(policy: Policy, queueId: string, witness: Witness)
   return engine.suggest(policy, queueId, witness);
 }
 
-export const oracle = async (policy: Policy, issueIds: string[]) => (await bridge())("oracle", { policy, issueIds });
+export const oracle = async (policy: Policy, issueIds: string[]) => unpack(await (await bridge())("oracle", { policy, issueIds }));
 export const previewFixtures = async (policy: Policy, fields?: Fields) => (await bridge())("previewFixtures", { policy, fields });
 export const createFixture = async (plan: FixturePlan, index: number, confirmedProjectKey: string) =>
   (await bridge())("createFixture", { plan, index, confirmedProjectKey });
-export const cleanupFixture = async (runId: string, index: number) => (await bridge())("cleanupFixture", { runId, index });
+export const cleanupFixture = async (runId: string, index: number, confirmDeletedKey?: string) =>
+  (await bridge())("cleanupFixture", { runId, index, confirmDeletedKey });
 export const recoverFixture = async (runId: string, index: number, issueId: string) =>
   (await bridge())("recoverFixture", { runId, index, issueId });

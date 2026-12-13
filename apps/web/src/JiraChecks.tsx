@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Download, FlaskConical, RefreshCw, Trash2 } from "lucide-react";
 import * as client from "../../../packages/client";
 import type { Fixture, FixturePlan, OracleReport, Policy, Witness, Workspace } from "../../../packages/contracts";
@@ -11,16 +11,17 @@ type Props = {
   workspace: Workspace;
   start: StartTask;
   selected?: Witness;
-  setFixtures: (updater: Fixture[] | ((previous: Fixture[]) => Fixture[])) => void;
+  setFixtures: (records: Fixture[]) => void;
   verified: (issueId: string, report: OracleReport) => void;
 };
 
 function combineFixtures(base: Fixture[], records: Fixture[]) {
   const merged = new Map<string, Fixture>();
+  const order = { RESERVED: 0, CREATED: 1, DELETING: 2, DELETED: 3 };
   for (const item of [...base, ...records]) {
     const key = item.runId + "/" + item.index;
     const prior = merged.get(key);
-    if (prior?.status === "DELETED" || (prior?.status === "CREATED" && item.status === "RESERVED")) continue;
+    if (prior && order[prior.status] > order[item.status]) continue;
     merged.set(key, item);
   }
   return [...merged.values()];
@@ -34,6 +35,9 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
   const [projectKey, setProjectKey] = useState("");
   const [caseId, setCaseId] = useState("");
   const [cleanup, setCleanup] = useState<Fixture[]>();
+  const [pending, setPending] = useState<Fixture>();
+  const [confirmedKey, setConfirmedKey] = useState("");
+  const ledger = useRef(workspace.fixtures);
   const [recovery, setRecovery] = useState<Fixture>();
   const [recoveryId, setRecoveryId] = useState("");
   const active = workspace.fixtures.filter(item => item.status !== "DELETED");
@@ -42,18 +46,16 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
   const validIds = issueIds.length > 0 && issueIds.length <= 50 && issueIds.every(id => /^[1-9]\d*$/.test(id));
 
   const mergeRecords = (records: Fixture[]) => {
-    let result: Fixture[] = [];
-    setFixtures(previous => {
-      result = combineFixtures(previous, records);
-      return result;
-    });
-    return result;
+    ledger.current = combineFixtures(ledger.current, records);
+    setFixtures(ledger.current);
+    return ledger.current;
   };
 
   const refresh = async (receipts: Fixture[] = [], extraRuns: string[] = []) => {
     const requestedRuns = [...new Set([...runIds, ...extraRuns])];
     const fresh = await client.load(domain.issueType.id, requestedRuns);
-    const deleted = new Set(fresh.fixtures.filter(f => f.status === "DELETED").map(f => f.issueId));
+    const items = mergeRecords([...fresh.fixtures, ...receipts]);
+    const deleted = new Set(items.filter(f => f.status === "DELETED" || f.status === "DELETING").map(f => f.issueId));
     if (deleted.size) {
       setIds(previous => {
         const list = previous.split(/[\s,]+/).filter(Boolean);
@@ -64,7 +66,7 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
         return list.filter(id => !deleted.has(id)).join(", ");
       });
     }
-    return mergeRecords([...fresh.fixtures, ...receipts]);
+    return items;
   };
 
   function runOracle(exportResult = false) {
@@ -129,29 +131,26 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
     setReport(undefined);
     start("Cleaning up registered test issues", async ({ signal, onProgress }) => {
       const deleted: Fixture[] = [];
+      const failures: string[] = [];
       const extraRuns = [...new Set(items.map(item => item.runId))];
-      let primaryError: unknown;
-      try {
-        for (const [index, fixture] of items.entries()) {
-          signal.throwIfAborted();
+      for (const [index, fixture] of items.entries()) {
+        if (signal.aborted) break;
+        try {
           const receipt = await client.cleanupFixture(fixture.runId, fixture.index);
           deleted.push(receipt);
           mergeRecords([receipt]);
-          if (receipt.issueId) {
-            setIds(previous => previous.split(/[\s,]+/).filter(id => id && id !== receipt.issueId).join(", "));
-          }
-          onProgress(index + 1, items.length);
+          setIds(previous => previous.split(/[\s,]+/).filter(id => id && id !== receipt.issueId).join(", "));
+        } catch (error) {
+          failures.push(`${fixture.key ?? fixture.issueId}: ${error instanceof Error ? error.message : "Cleanup interrupted."}`);
         }
-      } catch (err) {
-        primaryError = err;
-        throw err;
-      } finally {
-        try {
-          await refresh(deleted, extraRuns);
-        } catch (refreshError) {
-          if (!primaryError) throw refreshError;
-        }
+        onProgress(index + 1, items.length);
       }
+      try {
+        await refresh(deleted, extraRuns);
+      } catch {
+        failures.push("Could not reload the ledger. Refresh before retrying.");
+      }
+      if (failures.length) throw new Error(`Deleted ${deleted.length} of ${items.length}. ${failures.join(" ")}`);
     }, "batch");
   }
   if (workspace.mode === "synthetic") return (
@@ -235,13 +234,14 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
         </div>
         <p className="muted">Your active records in {domain.project.key} across issue types. After an interrupted creation, refresh and recover missing IDs before starting again.</p>
         {workspace.fixtures.some(item => item.status === "DELETED") && <p className="muted">
-          Deleted · {workspace.fixtures.filter(item => item.status === "DELETED").map(item => item.key ?? item.issueId).join(", ")}
+          Deleted · {workspace.fixtures.filter(item => item.status === "DELETED").map(item =>
+            (item.key ?? item.issueId) + (item.deletionConfirmedByAdmin ? " (admin confirmation)" : "")).join(", ")}
         </p>}
         {!runIds.length && <p>No active test issues registered.</p>}
         {runIds.map(runId => {
           const items = active.filter(item => item.runId === runId).sort((a, b) => a.index - b.index);
-          const created = items.filter(item => item.status === "CREATED" && item.issueId);
-          const visible = created.filter(item => item.issueTypeId === domain.issueType.id);
+          const created = items.filter(item => item.status !== "RESERVED" && item.issueId);
+          const visible = created.filter(item => item.status === "CREATED" && item.issueTypeId === domain.issueType.id);
           return <section key={runId} className="stack queue-edit">
             <h3>Batch {runId}</h3>
             {items.map(item => <div key={item.index} className="row wrap">
@@ -249,7 +249,11 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
               {item.status === "RESERVED" ? <button onClick={() => {
                 setRecoveryId("");
                 setRecovery(item);
-              }}>Recover ID</button> : <Badge>{item.status}</Badge>}
+              }}>Recover ID</button> : <Badge>{item.status === "DELETING" ? "Deletion unconfirmed" : item.status}</Badge>}
+              {item.status === "DELETING" && workspace.canEdit && <button onClick={() => {
+                setConfirmedKey("");
+                setPending(item);
+              }}>Reconcile deletion</button>}
             </div>)}
             <div className="row wrap end">
               <button disabled={!visible.length} onClick={() => {
@@ -269,6 +273,21 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
           <button onClick={() => setCleanup(undefined)}>Cancel</button>
           <button className="destructive" onClick={() => remove(cleanup)}>Delete {count(cleanup.length, "test issue")}</button>
         </div>
+      </Dialog>}
+      {pending && <Dialog title="Confirm a missing deletion receipt" close={() => setPending(undefined)}>
+        <p>First verify in Jira that {pending.key} was deleted. A missing issue can also mean you lost access.
+          If it still exists, cancel and use Review cleanup. This action only updates the ledger.</p>
+        <label>Type {pending.key} to confirm deletion
+          <input autoComplete="off" value={confirmedKey} onChange={event => setConfirmedKey(event.target.value)} />
+        </label>
+        <button className="primary" disabled={!confirmedKey || confirmedKey !== pending.key} onClick={() => {
+          setPending(undefined);
+          start("Reconciling deletion", async () => {
+            const receipt = await client.cleanupFixture(pending.runId, pending.index, confirmedKey);
+            mergeRecords([receipt]);
+            await refresh([receipt], [pending.runId]);
+          }, "write");
+        }}>Record admin confirmation</button>
       </Dialog>}
       {recovery && <Dialog title="Recover a test issue ID" close={() => setRecovery(undefined)}>
         <p>Find this exact summary in Jira and enter its numeric issue ID. QueueLab checks the marker before recording the ID.</p>

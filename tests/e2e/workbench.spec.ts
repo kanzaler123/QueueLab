@@ -30,6 +30,75 @@ test("checks a gap, compares a generated candidate and saves only the draft", as
   await expect(page.getByRole("button", { name: "Run Jira checks" })).toHaveCount(0);
 });
 
+test("keeps the candidate but invalidates evidence when adding a regression issue", async ({ page }) => {
+  const compare = page.getByRole("button", { name: "Compare", exact: true });
+  const jql = "project = 100 AND issuetype = 101 AND (priority != 1 OR labels IS EMPTY)";
+  await compare.click();
+  await page.getByLabel("Queue to change").selectOption("draft-general");
+  await page.getByLabel("Candidate JQL").fill(jql);
+  await page.getByRole("button", { name: "Compare candidate" }).click();
+  await expect(page.getByText("Impact on the model")).toBeVisible();
+  await page.getByRole("button", { name: "Policy", exact: true }).click();
+  await page.getByRole("button", { name: "Add issue" }).click();
+  const id = page.getByLabel("Issue ID").last();
+  await id.pressSequentially("9001");
+  await expect(id).toHaveValue("9001");
+  await page.getByLabel("Expected membership").last().selectOption("false");
+  await page.getByLabel("Target queue").last().selectOption("draft-general");
+  await page.getByRole("button", { name: "Save & check" }).click();
+  await expect(page.getByText("Policy saved in this browser tab.")).toBeVisible();
+  await compare.click();
+  await expect(page.getByLabel("Queue to change")).toHaveValue("draft-general");
+  await expect(page.getByLabel("Candidate JQL")).toHaveValue(jql);
+  await expect(page.getByText(/The policy changed/)).toBeVisible();
+  await expect(page.getByText("Impact on the model")).toHaveCount(0);
+  await page.getByRole("button", { name: "Compare candidate" }).click();
+  await expect(page.getByText("Impact on the model")).toBeVisible();
+});
+
+test("handles a failed Jira handshake and continues past a missing receipt in a simulated batch", async ({ page }) => {
+  await page.route("**/packages/client/index.ts*", route => route.fulfill({
+    contentType: "application/javascript",
+    body: `
+      import * as preview from "./preview.ts";
+      const fixtures = [1, 2].map(i => ({ runId: "mock", index: i, issueId: String(i), issueTypeId: "101",
+        key: "TEST-" + i, status: "CREATED" }));
+      export function load() {
+        if (!sessionStorage.getItem("handshake")) {
+          sessionStorage.setItem("handshake", "retry");
+          throw new Error("Failed to establish ready state with product");
+        }
+        return { ...preview.load(), mode: "jira", fixtures: structuredClone(fixtures) };
+      }
+      export function cleanupFixture(runId, index, key) {
+        const item = fixtures[index - 1];
+        if (index === 1 && key !== item.key) {
+          item.status = "DELETING";
+          throw new Error("Receipt interrupted");
+        }
+        item.status = "DELETED";
+        item.deletionConfirmedByAdmin = !!key;
+        return { ...item };
+      }
+    `,
+  }));
+  await page.reload();
+  await expect(page.getByText(/refresh the entire Jira tab/)).toBeVisible();
+  await page.getByRole("button", { name: "Reload QueueLab" }).click();
+  await page.getByRole("button", { name: "Jira checks" }).click();
+  await page.getByRole("button", { name: "Review cleanup" }).click();
+  await page.getByRole("button", { name: "Delete 2 test issues" }).click();
+  await expect(page.getByText(/Deleted 1 of 2. TEST-1: Receipt interrupted/)).toBeVisible();
+  await expect(page.getByText("Deleted · TEST-2")).toBeVisible();
+  await page.getByRole("button", { name: "Reconcile deletion" }).click();
+  const confirm = page.getByRole("button", { name: "Record admin confirmation" });
+  await expect(confirm).toBeDisabled();
+  await page.getByLabel("Type TEST-1 to confirm deletion").fill("TEST-1");
+  await confirm.click();
+  await expect(page.getByText("No active test issues registered.")).toBeVisible();
+  await expect(page.getByText(/TEST-1 \(admin confirmation\)/)).toBeVisible();
+});
+
 test("checks edited queues, isolates OTHER and refuses unsupported filters", async ({ page }) => {
   await page.getByRole("button", { name: "Policy", exact: true }).click();
   await page.getByLabel("JQL for Priority support").fill("labels IN (backup, customer)");

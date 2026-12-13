@@ -1,4 +1,4 @@
-import { fingerprint } from "../../../packages/contracts";
+import { fingerprint, maxJqlLength } from "../../../packages/contracts";
 import { engineVersion } from "../../../packages/contracts/run";
 import { check } from "../../../packages/engine";
 import { openPolicy, projectSession, requireInput } from "./policy";
@@ -35,7 +35,7 @@ export async function getPolicy(input: Input, context: Invocation) {
 async function candidate(input: Input, context: Invocation, differences: boolean) {
   const { queueId, jql, expectedRevision, policyFingerprint } = input ?? {};
   requireInput(typeof queueId === "string" && queueId.length > 0 && queueId.length <= 86
-    && typeof jql === "string" && jql.trim() && jql.length <= 4096
+    && typeof jql === "string" && jql.trim() && jql.length <= maxJqlLength
     && Number.isSafeInteger(expectedRevision) && typeof policyFingerprint === "string"
     && /^[a-f0-9]{64}$/.test(policyFingerprint), "Provide a queue, a complete JQL and the current revision and fingerprint.");
   const { access, policy, version } = await savedPolicy(input, context, true);

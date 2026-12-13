@@ -24,6 +24,13 @@ function policy(a: string, b: string, overrides: Partial<Policy> = {}): Policy {
   };
 }
 
+it("rejects generated repairs that exceed the candidate limit including ordering", () => {
+  const jql = Array(239).fill("priority != 7").join(" OR ") + " ORDER BY created DESC";
+  const p = policy("priority = 7 AND labels = vip", jql);
+  expect(jql.length).toBeLessThanOrEqual(4096);
+  expect(() => suggest(p, "b", check(p).witnesses[0])).toThrow(/4096 characters/);
+});
+
 describe("Single-select field context", () => {
   const field = { id: "42", name: "Urgency", options: [{ id: "5", name: "High" }, { id: "6", name: "Medium" }] };
   const scoped = { ...domain, selects: [field] };

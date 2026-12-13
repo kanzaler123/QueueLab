@@ -6,7 +6,7 @@ import {
 import * as client from "../../../packages/client";
 import { fingerprint, type CheckRun, type Fixture, type Policy, type Witness, type Workspace } from "../../../packages/contracts";
 import { representsCase } from "../../../packages/engine/case";
-import { Candidate } from "./Candidate";
+import { Candidate, type CandidateDraft } from "./Candidate";
 import { JiraChecks } from "./JiraChecks";
 import { PolicyEditor } from "./PolicyEditor";
 import { Workbench } from "./Workbench";
@@ -26,8 +26,10 @@ export function App() {
   const [run, setRun] = useState<CheckRun>();
   const [page, setPage] = useState<Page>("Workbench");
   const [caseItem, setCaseItem] = useState<Witness>();
+  const [candidate, setCandidate] = useState<CandidateDraft>();
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const bridgeFailed = !workspace && /failed to establish ready state with product/i.test(error);
   const [confirmation, setConfirmation] = useState<{ title: string; text: string; proceed: () => void }>();
   const [busy, setBusy] = useState<{ title: string; mode?: "batch" | "write"; progress?: string }>();
   const controller = useRef<AbortController | null>(null);
@@ -74,6 +76,8 @@ export function App() {
   }
 
   function change(next: Policy) {
+    setCandidate(draft => draft && draft.policy.id === next.id &&
+      next.queues.some(q => q.id === draft.queueId && q.jql !== draft.jql) ? draft : undefined);
     setPolicy(next);
     setRun(undefined);
     setCaseItem(undefined);
@@ -85,6 +89,7 @@ export function App() {
       setRun(undefined);
       setWorkspace(undefined);
       setPolicy(undefined);
+      setCandidate(undefined);
       const data = await client.load(typeId);
       options.signal.throwIfAborted();
       setWorkspace(data);
@@ -174,14 +179,9 @@ export function App() {
     }, save ? "write" : undefined);
   }
 
-  function updateFixtures(updater: Fixture[] | ((previous: Fixture[]) => Fixture[])) {
-    let nextFixtures: Fixture[] = [];
-    setWorkspace(previous => {
-      if (!previous) return previous;
-      nextFixtures = typeof updater === "function" ? updater(previous.fixtures) : updater;
-      return { ...previous, fixtures: nextFixtures };
-    });
-    const deleted = new Set(nextFixtures.filter(f => f.status === "DELETED").map(f => f.issueId));
+  function updateFixtures(nextFixtures: Fixture[]) {
+    setWorkspace(previous => previous && { ...previous, fixtures: nextFixtures });
+    const deleted = new Set(nextFixtures.filter(f => f.status === "DELETED" || f.status === "DELETING").map(f => f.issueId));
     if (deleted.size && run && (run.states.some(s => s.fixtureId && deleted.has(s.fixtureId))
       || policy?.regressions.some(r => deleted.has(r.issueId)))) {
       setRun(undefined);
@@ -194,6 +194,7 @@ export function App() {
       title: "Use guided drafts?",
       text: "This replaces your working policy, including unsaved edits, with three QueueLab drafts. Jira queues stay unchanged.",
       proceed: () => {
+        setCandidate(undefined);
         change(client.template(current));
         show("Policy");
       },
@@ -261,7 +262,9 @@ export function App() {
           </div>
         </header>
         <main className="container stack">
-          {error && <Notice tone="danger">{error}</Notice>}
+          {error && <Notice tone="danger">{bridgeFailed
+            ? "QueueLab could not connect to Jira. Reload QueueLab below. If this message returns, refresh the entire Jira tab in your browser."
+            : error}</Notice>}
           {message && page !== "Policy" && <Notice tone="info">{message}</Notice>}
           {workspace && policy ? <>
             <div className="row between wrap heading">
@@ -302,6 +305,7 @@ export function App() {
             {page === "Policy" && <PolicyEditor workspace={workspace} policy={policy} change={change} dirty={dirty} note={message}
               loadType={id => load(id)} submit={save => check(policy, save)} discard={() => change(workspace.policy)} />}
             {page === "Compare" && <Candidate policy={policy} synthetic={synthetic} item={caseItem} start={start}
+              draft={candidate} setDraft={setCandidate}
               stage={(id, jql) => check({ ...policy, queues: policy.queues.map(q => q.id === id ? { ...q, jql } : q) })}
               recheck={(queueId, jql) => recheck(policy, queueId, jql)} />}
             {page === "Jira checks" && <JiraChecks policy={policy} workspace={workspace} start={start} selected={caseItem}
@@ -314,7 +318,9 @@ export function App() {
                 setRun({ ...run, states, witnesses: states.filter(item => item.violations.length) });
                 setCaseItem(verified);
               }} />}
-          </> : !busy && <button className="primary" onClick={() => load()}>Retry connection</button>}
+          </> : !busy && (bridgeFailed
+            ? <button className="primary" onClick={() => window.location.reload()}>Reload QueueLab</button>
+            : <button className="primary" onClick={() => load()}>Retry connection</button>)}
         </main>
       </div>
       {confirmation && <Dialog title={confirmation.title} close={() => setConfirmation(undefined)}>

@@ -1,4 +1,4 @@
-import { fingerprint, type Domain, type Policy, type Queue } from "../../../packages/contracts";
+import { fingerprint, maxJqlLength, type Domain, type Policy, type Queue } from "../../../packages/contracts";
 import { projectScope } from "../../../packages/contracts/template";
 import { JiraClient, JiraError, type JiraProject } from "../../../packages/jira";
 import { Storage } from "./storage";
@@ -29,7 +29,7 @@ export async function openPolicy(user: ReturnType<typeof projectSession>, issueT
 }
 
 function text(s: string) {
-  return typeof s === "string" && !!s.trim() && s.length <= 4096;
+  return typeof s === "string" && !!s.trim() && s.length <= maxJqlLength;
 }
 
 export function validatePolicy(p: Policy, current: Policy, nativeQueues: Queue[]) {
