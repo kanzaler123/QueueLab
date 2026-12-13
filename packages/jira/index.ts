@@ -130,25 +130,19 @@ export class JiraClient extends JiraHttp {
     }
   }
 
-  async importProject(projectId: string, options: { includeQueues?: boolean } = {}): Promise<JiraProject> {
-    const permissions = await this.permissions(projectId);
+  async importProject(projectId: string, options: { includeQueues?: boolean; permissions?: JiraPermissions } = {}): Promise<JiraProject> {
+    const permissions = options.permissions ?? await this.permissions(projectId);
     if (!permissions.browse) throw new JiraError("DENIED", "Browse Projects permission required.");
-    const desks = await this.servicePages(
-      start => route`/rest/servicedeskapi/servicedesk?start=${start}&limit=50`,
-      (d: ServiceDesk) => d,
-    );
-    const candidates = desks.filter(d => d.projectId === projectId);
-    if (!candidates.length) throw new JiraError("DENIED", "No accessible service desk for this project.");
-    complete(candidates.length === 1);
-    const { id: serviceDeskId, projectKey, projectName } = candidates[0];
-    complete(hasText(projectKey) && hasText(projectName));
-    if (options.includeQueues === false) {
-      return { projectId, serviceDeskId, projectKey, projectName, permissions, queues: [] };
-    }
-    const queues = await this.servicePages(
-      start => route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/queue?start=${start}&limit=50`,
-      (q: NativeQueue): Queue => ({ ...option(q), kind: "native", role: "observer", jql: q.jql }),
-    );
+    const [desk, queues] = await Promise.all([
+      this.request<ServiceDesk>(route`/rest/servicedeskapi/servicedesk/projectId:${projectId}`),
+      options.includeQueues === false ? [] : this.servicePages(
+        start => route`/rest/servicedeskapi/servicedesk/projectId:${projectId}/queue?start=${start}&limit=50`,
+        (q: NativeQueue): Queue => ({ ...option(q), kind: "native", role: "observer", jql: q.jql }),
+      ),
+    ]);
+    if (desk.projectId !== projectId) throw new JiraError("DENIED", "No accessible service desk for this project.");
+    const { id: serviceDeskId, projectKey, projectName } = desk;
+    complete(numeric(serviceDeskId) && hasText(projectKey) && hasText(projectName));
     const missing = queues.filter(queue => !hasText(queue.jql));
     await mapConcurrent(missing, 4, async queue => {
       queue.jql = (await this.queue(serviceDeskId, queue.id)).jql;

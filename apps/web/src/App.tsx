@@ -20,7 +20,7 @@ const tabs = [
 ] as const;
 type Page = typeof tabs[number]["name"];
 
-export function App() {
+export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.load> }) {
   const [workspace, setWorkspace] = useState<Workspace>();
   const [policy, setPolicy] = useState<Policy>();
   const [run, setRun] = useState<CheckRun>();
@@ -84,13 +84,13 @@ export function App() {
     setMessage("");
   }
 
-  function load(typeId?: string) {
+  function load(typeId?: string, request?: ReturnType<typeof client.load>) {
     const read = () => start("Loading the project", async options => {
       setRun(undefined);
       setWorkspace(undefined);
       setPolicy(undefined);
       setCandidate(undefined);
-      const { initialRun, checkError, ...data } = await client.load(typeId, undefined, true);
+      const { initialRun, checkError, ...data } = await (request ?? client.load(typeId, undefined, true));
       options.signal.throwIfAborted();
       setWorkspace(data);
       change(data.policy);
@@ -105,7 +105,7 @@ export function App() {
     else read();
   }
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(undefined, initialLoad); }, []);
 
   useEffect(() => {
     try {

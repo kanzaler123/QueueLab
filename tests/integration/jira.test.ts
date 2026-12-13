@@ -67,8 +67,7 @@ describe("Jira caller and scope", () => {
   it("uses the invoking user, finds the correct desk and paginates its queues without Create permission", async () => {
     const second = { ...queue, id: "7", jql: "priority = 4" };
     const { calls, send } = scripted(
-      permissions(false), page([{ ...desk, id: "37", projectId: "999" }], 0, false),
-      page([desk], 1), page([queue], 0, false), page([{ id: "7", name: "Support" }], 1), second,
+      permissions(false), desk, page([queue], 0, false), page([{ id: "7", name: "Support" }], 1), second,
     );
     asUser.mockReturnValue({ requestJira: send });
     const project = await new JiraClient().importProject("37");
@@ -79,20 +78,23 @@ describe("Jira caller and scope", () => {
     });
     expect(asUser.mock.calls).toEqual(calls.map(() => []));
     expect(calls.every(c => c.method === "GET")).toBe(true);
-    expect(calls[4].path).toContain("/servicedesk/8/queue?start=1");
-    expect(calls[5].path).toContain("/servicedesk/8/queue/7");
+    expect(calls[1].path).toBe("/rest/servicedeskapi/servicedesk/projectId:37");
+    expect(calls[3].path).toContain("/servicedesk/projectId:37/queue?start=1");
+    expect(calls[4].path).toContain("/servicedesk/8/queue/7");
+    const wrong = scripted(permissions(), { ...desk, projectId: "999" }, page([queue]));
+    await expect(wrong.client.importProject("37")).rejects.toMatchObject({ code: "DENIED" });
   });
 
   it("stops on a queue 403 and never retries as another actor", async () => {
-    const { client, calls } = scripted(permissions(), page([desk]), response({}, 403));
+    const { client, calls } = scripted(permissions(), desk, response({}, 403));
     await expect(client.importProject("37")).rejects.toMatchObject({ code: "DENIED", status: 403 });
     expect(calls).toHaveLength(3);
   });
 
   it("rejects missing pages and duplicate IDs instead of treating them as complete", async () => {
-    const partial = scripted(permissions(), page([desk]), page([queue], 0, false), page([], 1, false));
+    const partial = scripted(permissions(), desk, page([queue], 0, false), page([], 1, false));
     await expect(partial.client.importProject("37")).rejects.toMatchObject({ code: "PARTIAL" });
-    const repeated = scripted(permissions(), page([desk], 0, false), page([desk], 1));
+    const repeated = scripted(permissions(), desk, page([queue], 0, false), page([queue], 1));
     await expect(repeated.client.importProject("37")).rejects.toMatchObject({ code: "PARTIAL" });
   });
 
@@ -111,7 +113,7 @@ describe("Jira caller and scope", () => {
   });
 
   it("can skip queue pagination on lightweight project checks, preserves statusCategory, and retries transient 503 reads once", async () => {
-    const lite = scripted(permissions(), page([desk]));
+    const lite = scripted(permissions(), desk);
     const proj = await lite.client.importProject("37", { includeQueues: false });
     expect(proj.queues).toEqual([]);
     expect(lite.calls).toHaveLength(2);

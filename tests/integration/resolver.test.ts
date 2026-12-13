@@ -66,6 +66,7 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     staleIndex.clear();
     ttls.clear();
     vi.restoreAllMocks();
+    vi.spyOn(JiraClient.prototype, "permissions").mockResolvedValue(project().permissions);
     vi.spyOn(JiraClient.prototype, "importProject").mockImplementation(async () => project());
     vi.spyOn(JiraClient.prototype, "issueTypes").mockResolvedValue([{ id: "6", name: "Incident" }]);
     vi.spyOn(JiraClient.prototype, "createMeta").mockResolvedValue({
@@ -163,6 +164,8 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     expect(await store.latest(p.id)).toEqual(p);
     expect(storage.has(`policy:${p.id}`)).toBe(false);
     await expect(store.save(p)).rejects.toThrow(/conflict/);
+    storage.set(`policy:${p.id}:2`, { ...p, revision: 2 });
+    expect((await store.latest(p.id, 1))?.revision).toBe(2);
   });
 
   it("retains deleted fixture receipts and removes stale issue expectations", async () => {

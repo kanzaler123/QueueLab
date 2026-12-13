@@ -59,7 +59,7 @@ test("keeps the candidate but invalidates evidence when adding a regression issu
 test("lets Jira receive the iframe load event before the workbench starts", async ({ page }) => {
   await page.route("**/src/main.tsx*", route => route.fulfill({
     contentType: "application/javascript",
-    body: 'document.getElementById("root").textContent = window.frameElement.dataset.loaded || "too early";',
+    body: 'export function mount() { document.getElementById("root").textContent = window.frameElement.dataset.loaded || "too early"; }',
   }));
   await page.evaluate(() => {
     const frame = document.createElement("iframe");

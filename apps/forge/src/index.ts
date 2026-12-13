@@ -30,9 +30,9 @@ function bounded<T>(result: T) {
 }
 
 async function runCheck({ actor, jira, fresh }: ReturnType<typeof bindPolicy>, policy: Policy, start: string) {
-  const analysis = check(policy);
   const queries = [policy.scope, ...policy.queues.map(q => q.jql), ...policy.targets.map(t => t.when)];
-  const errors = (await jira.parse(queries)).flatMap((messages, i) => messages.map(m => `${queries[i]} · ${m}`));
+  const [parsed, analysis] = await Promise.all([jira.parse(queries), Promise.resolve().then(() => check(policy))]);
+  const errors = parsed.flatMap((messages, i) => messages.map(m => `${queries[i]} · ${m}`));
   if (errors.length) {
     analysis.model.status = "UNKNOWN";
     analysis.model.complete = false;

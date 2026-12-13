@@ -8,14 +8,17 @@
   <body>
     <div id="root">Loading QueueLab…</div>
     <script type="module">
-      window.addEventListener("load", () => {
-        if (window.self !== window.top) {
-          import("@forge/bridge").then(({ view }) => view.theme?.enable?.()).catch(() => undefined);
-        }
-        import("./src/main.tsx").catch(() => {
-          document.getElementById("root").textContent = "QueueLab could not load. Refresh this tab to try again.";
-        });
-      }, { once: true });
+      import { load } from "../../packages/client";
+
+      const ready = new Promise(resolve => window.addEventListener("load", resolve, { once: true }));
+      if (window.self !== window.top) {
+        Promise.all([ready, import("@forge/bridge")]).then(([, { view }]) => view.theme?.enable?.()).catch(() => undefined);
+      }
+      const initialLoad = ready.then(() => load(undefined, undefined, true));
+      initialLoad.catch(() => undefined);
+      ready.then(() => import("./src/main.tsx")).then(({ mount }) => mount(initialLoad)).catch(() => {
+        document.getElementById("root").textContent = "QueueLab could not load. Refresh this tab to try again.";
+      });
     </script>
   </body>
 </html>

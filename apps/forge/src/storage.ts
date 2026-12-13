@@ -20,18 +20,21 @@ export class Storage implements FixtureLedger {
     this.prefix = `${projectId}:${fingerprint(actor)}`;
   }
 
-  async latest(id: string) {
+  async latest(id: string, knownRevision?: number) {
     const key = `policy:${id}`;
-    let revision = (await kvs.get<number>(key)) ?? 0;
-    let policy = revision ? await kvs.get<Policy>(`${key}:${revision}`) : undefined;
+    let revision = knownRevision ?? (await kvs.get<number>(key)) ?? 0;
+    let [policy, next] = await Promise.all([
+      revision ? kvs.get<Policy>(`${key}:${revision}`) : undefined,
+      kvs.get<Policy>(`${key}:${revision + 1}`),
+    ]);
     if (revision && !policy) throw new Error("Could not read the saved revision.");
     // A writer may have been interrupted between inserting the revision and advancing the hint.
-    for (;;) {
-      const next = await kvs.get<Policy>(`${key}:${revision + 1}`);
-      if (!next) return policy;
+    while (next) {
       policy = next;
       revision++;
+      next = await kvs.get<Policy>(`${key}:${revision + 1}`);
     }
+    return policy;
   }
 
   async save(policy: Policy) {
