@@ -1,4 +1,4 @@
-import type { Methods, ReportResponse } from "../contracts/api";
+import type { LoadedWorkspace, Methods, ReportResponse } from "../contracts/api";
 import type { EngineOptions, Fields, FixturePlan, Policy, Witness } from "../contracts";
 export { template } from "../contracts/template";
 
@@ -16,9 +16,9 @@ async function unpack<T extends object>(result: ReportResponse<T>): Promise<T> {
   return new Response(stream).json();
 }
 
-export async function load(issueTypeId?: string, fixtureRuns?: string[]) {
+export async function load(issueTypeId?: string, fixtureRuns?: string[], checkSaved = false): Promise<LoadedWorkspace> {
   if (local) return (await import("./preview")).load();
-  return (await bridge())("load", { issueTypeId, fixtureRuns });
+  return unpack(await (await bridge())("load", { issueTypeId, fixtureRuns, checkSaved }));
 }
 
 export async function save(policy: Policy) {

@@ -9,6 +9,9 @@
     <div id="root">Loading QueueLab…</div>
     <script type="module">
       window.addEventListener("load", () => {
+        if (window.self !== window.top) {
+          import("@forge/bridge").then(({ view }) => view.theme?.enable?.()).catch(() => undefined);
+        }
         import("./src/main.tsx").catch(() => {
           document.getElementById("root").textContent = "QueueLab could not load. Refresh this tab to try again.";
         });

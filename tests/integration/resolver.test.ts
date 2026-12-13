@@ -90,6 +90,30 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     await expect(invoke("save", { policy })).rejects.toThrow(/domain/);
   });
 
+  it("checks a saved model on open using the initial context and one final recheck", async () => {
+    const input = { checkSaved: true };
+    expect(await invoke("load", input)).not.toHaveProperty("initialRun");
+    await invoke("save", { policy: await guided() });
+    expect(await invoke("load", {})).not.toHaveProperty("initialRun");
+    vi.mocked(JiraClient.prototype.importProject).mockClear();
+    expect(await invoke("load", input, "reader")).toMatchObject({
+      policy: { revision: 1 },
+      initialRun: { actorAccountId: "reader", policyRevision: 1, model: { status: "FAIL_MODEL" }, jiraStatus: "NOT_CHECKED" },
+    });
+    expect(JiraClient.prototype.importProject).toHaveBeenCalledTimes(2);
+    expect(JiraClient.prototype.parse).toHaveBeenCalledTimes(1);
+
+    const changed = project();
+    changed.queues[0].jql = "labels IS EMPTY";
+    vi.mocked(JiraClient.prototype.importProject).mockResolvedValueOnce(project()).mockResolvedValueOnce(changed);
+    const stale = await invoke("load", input);
+    expect(stale).toMatchObject({ checkError: expect.stringMatching(/changed during/) });
+    expect(stale).not.toHaveProperty("initialRun");
+    vi.mocked(JiraClient.prototype.importProject).mockResolvedValueOnce(project())
+      .mockRejectedValueOnce(new JiraError("DENIED", "Access revoked"));
+    await expect(invoke("load", input)).rejects.toThrow(/Access revoked/);
+  });
+
   it("returns all queue traces to the client within the response budget for 1,024 states and 50 queues", async () => {
     const policy = await guided();
     policy.requireFallback = false;
@@ -219,7 +243,8 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     ]);
     await invoke("save", { policy: { ...policy, body: "unnecessary content" } });
     issues.mockRejectedValue(new JiraError("DENIED", "Access revoked"));
-    const loaded = await invoke<Workspace>("load", {});
+    const loaded = await invoke<Workspace>("load", { checkSaved: true });
+    expect(loaded).not.toHaveProperty("initialRun");
     expect(loaded.policy.regressions[0].issueId).toBe("");
     expect(loaded.policy).not.toHaveProperty("body");
     expect(loaded.fixtures).toEqual([]);

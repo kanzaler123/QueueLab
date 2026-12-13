@@ -16,10 +16,14 @@ export function projectSession(actor: unknown, projectId: unknown) {
 export async function openPolicy(user: ReturnType<typeof projectSession>, issueTypeId: string, draft?: Policy) {
   const { jira, store, projectId } = user;
   const current = await readContext(jira, store, projectId, issueTypeId);
+  return bindPolicy(user, current, draft);
+}
+
+export function bindPolicy(user: ReturnType<typeof projectSession>, current: Awaited<ReturnType<typeof readContext>>, draft?: Policy) {
   const policy = draft ?? current.policy;
   validatePolicy(policy, current.policy, current.project.queues);
   const fresh = async (saving = false) => {
-    const latest = await readContext(jira, store, projectId, issueTypeId);
+    const latest = await readContext(user.jira, user.store, user.projectId, current.policy.domain.issueType.id);
     requireInput(latest.policy.sourceFingerprint === policy.sourceFingerprint
       && latest.policy.revision === policy.revision && fingerprint(latest.policy.domain) === fingerprint(policy.domain),
       "Source, domain or policy changed during this check. Reload before comparing.");

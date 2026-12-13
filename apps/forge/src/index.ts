@@ -1,12 +1,13 @@
 import { gzipSync } from "node:zlib";
+import { NeedsAuthenticationError } from "@forge/api";
 import { makeResolver, type Request } from "@forge/resolver";
-import type { Policy } from "../../../packages/contracts";
+import type { Policy, Workspace } from "../../../packages/contracts";
 import type { Methods } from "../../../packages/contracts/api";
 import { report } from "../../../packages/contracts/run";
 import { check } from "../../../packages/engine";
 import { JiraError } from "../../../packages/jira";
 import { casesFor, runOracle, sameCase } from "./oracle";
-import { openPolicy, projectSession, readContext, regressionIds, requireInput } from "./policy";
+import { bindPolicy, openPolicy, projectSession, readContext, regressionIds, requireInput } from "./policy";
 import { observe, reviewCandidate } from "./regressions";
 export { getPolicy, checkCandidate, compareCandidate } from "./actions";
 
@@ -28,10 +29,34 @@ function bounded<T>(result: T) {
   return compressed;
 }
 
+async function runCheck({ actor, jira, fresh }: ReturnType<typeof bindPolicy>, policy: Policy, start: string) {
+  const analysis = check(policy);
+  const queries = [policy.scope, ...policy.queues.map(q => q.jql), ...policy.targets.map(t => t.when)];
+  const errors = (await jira.parse(queries)).flatMap((messages, i) => messages.map(m => `${queries[i]} · ${m}`));
+  if (errors.length) {
+    analysis.model.status = "UNKNOWN";
+    analysis.model.complete = false;
+    analysis.model.unsupported.push(...errors);
+    await fresh();
+    return report(policy, analysis, actor, start,
+      { status: "PARTIAL", observedIssueCount: 0, expectationFailures: [] },
+      ["Skipped Jira membership observation because JQL parsing failed."], "NOT_CHECKED");
+  }
+  const { history, diagnostics, jiraStatus } = await observe(jira, policy);
+  await fresh();
+  return report(policy, analysis, actor, start, history, diagnostics, jiraStatus);
+}
+
 export const handler = makeResolver<Methods>({
   async load({ context, payload }) {
-    const { jira, projectId, store } = session(context);
-    const { policy, project, issueTypes, notices, canCreate } = await readContext(jira, store, projectId, payload.issueTypeId);
+    const start = new Date().toISOString();
+    const user = session(context);
+    const { jira, projectId, store } = user;
+    const [current, fixtures] = await Promise.all([
+      readContext(jira, store, projectId, payload.issueTypeId),
+      store.fixtures(new Set(payload.fixtureRuns)),
+    ]);
+    const { policy, project, issueTypes, notices, canCreate } = current;
     if (policy.regressions.length) {
       try {
         await jira.issues(projectId, regressionIds(policy));
@@ -45,8 +70,16 @@ export const handler = makeResolver<Methods>({
         }
       }
     }
-    return { mode: "jira", policy, nativeQueues: project.queues, issueTypes, notices, canCreate,
-      canEdit: project.permissions.admin, fixtures: await store.fixtures(new Set(payload.fixtureRuns)) };
+    const workspace: Workspace = { mode: "jira", policy, nativeQueues: project.queues, issueTypes, notices, canCreate,
+      canEdit: project.permissions.admin, fixtures };
+    if (!payload.checkSaved || !policy.revision || policy.regressions.length) return workspace;
+    try {
+      const initialRun = await runCheck(bindPolicy(user, current), policy, start);
+      return bounded({ ...workspace, initialRun });
+    } catch (error) {
+      if (error instanceof NeedsAuthenticationError || (error instanceof JiraError && error.code === "DENIED")) throw error;
+      return { ...workspace, checkError: error instanceof Error ? error.message : "The saved policy could not be checked." };
+    }
   },
 
   async save({ context, payload: { policy } }) {
@@ -71,22 +104,7 @@ export const handler = makeResolver<Methods>({
 
   async check({ context, payload: { policy } }) {
     const start = new Date().toISOString();
-    const { actor, jira, fresh } = await authorized(context, policy);
-    const analysis = check(policy);
-    const queries = [policy.scope, ...policy.queues.map(q => q.jql), ...policy.targets.map(t => t.when)];
-    const errors = (await jira.parse(queries)).flatMap((messages, i) => messages.map(m => `${queries[i]} · ${m}`));
-    if (errors.length) {
-      analysis.model.status = "UNKNOWN";
-      analysis.model.complete = false;
-      analysis.model.unsupported.push(...errors);
-      await fresh();
-      return bounded(report(policy, analysis, actor, start,
-        { status: "PARTIAL", observedIssueCount: 0, expectationFailures: [] },
-        ["Skipped Jira membership observation because JQL parsing failed."], "NOT_CHECKED"));
-    }
-    const { history, diagnostics, jiraStatus } = await observe(jira, policy);
-    await fresh();
-    return bounded(report(policy, analysis, actor, start, history, diagnostics, jiraStatus));
+    return bounded(await runCheck(await authorized(context, policy), policy, start));
   },
 
   async compare({ context, payload: { policy, queueId, jql } }) {

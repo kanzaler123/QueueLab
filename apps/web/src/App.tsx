@@ -90,12 +90,14 @@ export function App() {
       setWorkspace(undefined);
       setPolicy(undefined);
       setCandidate(undefined);
-      const data = await client.load(typeId);
+      const { initialRun, checkError, ...data } = await client.load(typeId, undefined, true);
       options.signal.throwIfAborted();
       setWorkspace(data);
       change(data.policy);
       show("Workbench");
-      if (data.mode === "synthetic" || data.policy.revision) {
+      if (checkError) setError(checkError);
+      else if (initialRun) setRun(initialRun);
+      else if (data.mode === "synthetic" || data.policy.revision) {
         setRun(await client.check(data.policy, options));
       }
     });
