@@ -1,6 +1,6 @@
 import type { Domain, EngineOptions, Fields, JiraStatus } from "../../../packages/contracts";
-import { useEffect, useRef, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, CircleX, Info, X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, Check, CheckCircle2, CircleX, Copy, Info, X } from "lucide-react";
 
 type Tone = "success" | "danger" | "warning" | "info" | "neutral";
 
@@ -18,11 +18,32 @@ export function Notice({ tone, children }: { tone: Exclude<Tone, "neutral">; chi
   );
 }
 
+export function CopyButton({ value, label }: { value: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="icon copy-inline"
+      aria-label={copied ? `Copied ${label}` : `Copy ${label}`}
+      title={copied ? "Copied" : `Copy ${label}`}
+      onClick={() => {
+        navigator.clipboard?.writeText(value).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1800);
+        }).catch(() => undefined);
+      }}
+    >
+      {copied ? <Check size={14} /> : <Copy size={14} />}
+    </button>
+  );
+}
+
 export function Dialog({ title, children, close }: {
   title: string;
   children: ReactNode;
   close: () => void;
 }) {
+  const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
@@ -31,9 +52,9 @@ export function Dialog({ title, children, close }: {
   }, []);
 
   return (
-    <dialog ref={ref} onCancel={close} aria-labelledby="dialog-title">
+    <dialog ref={ref} onCancel={close} aria-labelledby={titleId}>
       <div className="row between">
-        <h2 id="dialog-title">{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <button className="icon" onClick={close} aria-label="Close"><X size={20} /></button>
       </div>
       {children}

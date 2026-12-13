@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Check, CircleHelp, Download, Minus, X } from "lucide-react";
 import type { Domain, OracleReport, Truth } from "../../../packages/contracts";
 import { Badge, JiraBadge, Notice, count, labelName, priorityName, workflowName } from "./ui";
@@ -13,9 +13,14 @@ export function OracleMatrix({ report, domain, exportReport }: {
   exportReport: () => void;
 }) {
   const [selected, setSelected] = useState({ row: 0, column: 0 });
-  const row = report.rows[selected.row];
-  const issue = report.issues[selected.column];
-  const cell = row?.cells.find(c => c.issueId === issue?.id);
+  const cellMaps = useMemo(() =>
+    report.rows.map(line => new Map(line.cells.map(c => [c.issueId, c]))),
+  [report.rows]);
+  const safeRow = Math.min(selected.row, Math.max(0, report.rows.length - 1));
+  const safeColumn = Math.min(selected.column, Math.max(0, report.issues.length - 1));
+  const row = report.rows[safeRow];
+  const issue = report.issues[safeColumn];
+  const cell = issue ? cellMaps[safeRow]?.get(issue.id) : undefined;
 
   return (
     <section className="panel stack">
@@ -37,7 +42,7 @@ export function OracleMatrix({ report, domain, exportReport }: {
           <tbody>{report.rows.map((line, i) => <tr key={i}>
             <th scope="row">{line.name} {line.queue && <Badge>{line.queue.kind === "native" ? "Jira" : "Draft"}</Badge>}</th>
             {report.issues.map((item, j) => {
-              const data = line.cells.find(c => c.issueId === item.id);
+              const data = cellMaps[i]?.get(item.id);
               const unknown = !data || line.errors.length || data.local === "unknown" || data.jira === "unknown";
               const mismatch = data?.local !== data?.jira;
               const Icon = unknown ? CircleHelp : mismatch ? X : data?.local ? Check : Minus;
@@ -45,7 +50,7 @@ export function OracleMatrix({ report, domain, exportReport }: {
               return <td key={item.id}>
                 <button aria-label={`${line.name}${line.queue ? ", " + line.queue.kind : ""}, ${item.key}, ${label}`}
                   className={`cell ${unknown ? "warning" : mismatch ? "danger" : data?.local ? "success" : "neutral"}`}
-                  aria-pressed={i === selected.row && j === selected.column}
+                  aria-pressed={i === safeRow && j === safeColumn}
                   onClick={() => setSelected({ row: i, column: j })}>
                   <Icon size={15} />{label}
                 </button>

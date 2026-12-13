@@ -1,6 +1,7 @@
 import { kvs, WhereConditions } from "@forge/kvs";
 import { fingerprint, type FixturePlan, type Policy } from "../../../packages/contracts";
 import type { FixtureLedger, FixtureRecord } from "../../../packages/jira";
+import { mapConcurrent } from "../../../packages/jira/http";
 
 async function insert(key: string, value: Policy | FixtureRecord) {
   try {
@@ -21,13 +22,17 @@ export class Storage implements FixtureLedger {
 
   async latest(id: string) {
     const key = `policy:${id}`;
-    let revision = (await kvs.get<number>(key)) ?? 0;
+    const hint = (await kvs.get<number>(key)) ?? 0;
+    let revision = hint;
     let policy = revision ? await kvs.get<Policy>(`${key}:${revision}`) : undefined;
     if (revision && !policy) throw new Error("Could not read the saved revision.");
     // A writer may have been interrupted between inserting the revision and advancing the hint.
     for (;;) {
       const next = await kvs.get<Policy>(`${key}:${revision + 1}`);
-      if (!next) return policy;
+      if (!next) {
+        if (revision > hint) await kvs.set(key, revision).catch(() => undefined);
+        return policy;
+      }
       policy = next;
       revision++;
     }
@@ -38,7 +43,8 @@ export class Storage implements FixtureLedger {
     if (!await insert(`${key}:${policy.revision}`, policy)) {
       throw new Error("Revision conflict. Reload the policy before saving.");
     }
-    await kvs.set(key, policy.revision);
+    const hint = (await kvs.get<number>(key)) ?? 0;
+    if (policy.revision > hint) await kvs.set(key, policy.revision);
   }
 
   async preview(plan: FixturePlan) {
@@ -68,15 +74,23 @@ export class Storage implements FixtureLedger {
 
   async put(record: FixtureRecord) {
     if (!record.issueId) throw new Error("Missing Jira issue ID.");
+    const issueKey = `issue:${this.prefix}:${record.issueId}`;
+    if (record.status === "DELETED") {
+      await kvs.transact()
+        .set(this.key(record.runId, record.index), record, undefined, { ttl: { value: 7, unit: "DAYS" } })
+        .delete(issueKey)
+        .execute();
+      return;
+    }
     await kvs.transact()
       .set(this.key(record.runId, record.index), record)
-      .set(`issue:${this.prefix}:${record.issueId}`, { priorityId: record.priorityId, labels: record.labels })
+      .set(issueKey, { priorityId: record.priorityId, labels: record.labels })
       .execute();
   }
 
   async expected(ids: string[]) {
-    const values = await Promise.all(ids.map(id =>
-      kvs.get<Pick<FixtureRecord, "labels" | "priorityId">>(`issue:${this.prefix}:${id}`)));
+    const values = await mapConcurrent(ids, 10, id =>
+      kvs.get<Pick<FixtureRecord, "labels" | "priorityId">>(`issue:${this.prefix}:${id}`));
     return new Map(values.flatMap((value, i) => value ? [[ids[i], value] as const] : []));
   }
 
@@ -86,8 +100,8 @@ export class Storage implements FixtureLedger {
     do {
       const query = kvs.query().where("key", WhereConditions.beginsWith(`fixture:${this.prefix}:`)).limit(100);
       const page = await (cursor ? query.cursor(cursor) : query).getMany<FixtureRecord>();
-      const current = await Promise.all(page.results.map(({ key, value }) =>
-        value.status === "DELETED" ? value : kvs.get<FixtureRecord>(key)));
+      const current = await mapConcurrent(page.results, 10, ({ key, value }) =>
+        value.status === "DELETED" ? Promise.resolve(value) : kvs.get<FixtureRecord>(key));
       for (const item of current) {
         if (!item) throw new Error("Could not verify a test issue record. Refresh the list and try again.");
         if (item.status !== "DELETED" || knownRuns.has(item.runId)) records.push(item);

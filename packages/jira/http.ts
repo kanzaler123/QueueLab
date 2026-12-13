@@ -24,6 +24,19 @@ export function numeric(id: unknown): id is string {
 
 export const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
+export async function mapConcurrent<T, R>(items: T[], concurrency: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index], index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 export class JiraHttp {
   private readonly deadline = Date.now() + 20_000;
 
@@ -33,6 +46,7 @@ export class JiraHttp {
     const method = write === "delete" ? "DELETE" : body ? "POST" : "GET";
     const headers: Record<string, string> = { Accept: "application/json" };
     if (body) headers["Content-Type"] = "application/json";
+    const payload = body ? JSON.stringify(body) : undefined;
     for (let attempt = 0; ; attempt++) {
       const remaining = this.deadline - Date.now();
       const timeout = "Jira scan exceeded 20 seconds. Narrow the scope and retry.";
@@ -40,7 +54,7 @@ export class JiraHttp {
       const signal = AbortSignal.timeout(remaining);
       let response;
       try {
-        response = await this.send(path, { method, headers, body: JSON.stringify(body), signal });
+        response = await this.send(path, { method, headers, body: payload, signal });
       } catch (error) {
         if (error instanceof NeedsAuthenticationError) throw error;
         throw new JiraError("PARTIAL", signal.aborted ? timeout : "The Jira request was interrupted.");
@@ -55,6 +69,13 @@ export class JiraHttp {
         throw new JiraError("RATE_LIMITED", retry && /^\d+$/.test(retry)
           ? `Jira rate limit reached. Retry after ${retry} seconds.`
           : "Jira rate limit reached. Retry later.", status);
+      }
+      if (!write && attempt === 0 && (status === 502 || status === 503 || status === 504)) {
+        const delay = 250 + Math.random() * 150;
+        if (this.deadline - Date.now() > delay + 500) {
+          await wait(delay);
+          continue;
+        }
       }
       if ([401, 403, 404].includes(status)) {
         throw new JiraError("DENIED", "Jira access denied or resource unavailable.", status);

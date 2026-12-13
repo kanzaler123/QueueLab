@@ -7,13 +7,33 @@ import { Storage } from "../../apps/forge/src/storage";
 
 const storage = vi.hoisted(() => new Map<string, unknown>());
 const staleIndex = vi.hoisted(() => new Map<string, unknown>());
+const ttls = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("@forge/kvs", () => ({
   WhereConditions: { beginsWith: (prefix: string) => prefix },
   kvs: {
     get: async (key: string) => storage.get(key),
-    set: async (key: string, value: unknown, opts?: { keyPolicy?: string }) => {
+    set: async (key: string, value: unknown, opts?: { keyPolicy?: string; ttl?: unknown }) => {
       if (opts?.keyPolicy === "FAIL_IF_EXISTS" && storage.has(key)) throw new Error("Conflict");
       storage.set(key, structuredClone(value));
+      if (opts?.ttl) ttls.set(key, opts.ttl);
+    },
+    transact: () => {
+      const ops: (() => void)[] = [];
+      const builder = {
+        set(key: string, value: unknown, _entity?: unknown, opts?: { ttl?: unknown }) {
+          ops.push(() => {
+            storage.set(key, structuredClone(value));
+            if (opts?.ttl) ttls.set(key, opts.ttl);
+          });
+          return builder;
+        },
+        delete(key: string) {
+          ops.push(() => { storage.delete(key); });
+          return builder;
+        },
+        async execute() { ops.forEach(op => op()); },
+      };
+      return builder;
     },
     query: () => ({ where: (_field: string, prefix: string) => ({ limit: () => ({ getMany: async () => ({
       results: [...storage].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value: staleIndex.get(key) ?? value })),
@@ -44,6 +64,7 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
   beforeEach(() => {
     storage.clear();
     staleIndex.clear();
+    ttls.clear();
     vi.restoreAllMocks();
     vi.spyOn(JiraClient.prototype, "importProject").mockImplementation(async () => project());
     vi.spyOn(JiraClient.prototype, "issueTypes").mockResolvedValue([{ id: "6", name: "Incident" }]);
@@ -84,12 +105,74 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     await expect(invoke("check", { policy: saved })).rejects.toThrow(/revision/);
   });
 
-  it("reads a committed revision even after an interrupted index update", async () => {
+  it("reads a committed revision even after an interrupted index update and heals the hint pointer", async () => {
     const store = new Storage("74", "owner");
     const p = { ...await guided(), revision: 1 };
     storage.set(`policy:${p.id}:1`, p);
     expect(await store.latest(p.id)).toEqual(p);
+    expect(storage.get(`policy:${p.id}`)).toBe(1);
     await expect(store.save(p)).rejects.toThrow(/conflict/);
+  });
+
+  it("sets a TTL on deleted fixture receipts and removes stale issue expectations", async () => {
+    const store = new Storage("74", "owner");
+    const record = {
+      runId: "run-ttl1", index: 0, issueId: "777", status: "CREATED" as const,
+      projectId: "74", issueTypeId: "6", actorAccountId: "owner", priorityId: "7", labels: ["VIP"], summary: "Test",
+    };
+    await store.put(record);
+    expect((await store.expected(["777"])).get("777")).toEqual({ priorityId: "7", labels: ["VIP"] });
+    await store.put({ ...record, status: "DELETED" });
+    expect((await store.expected(["777"])).size).toBe(0);
+    const receiptKey = [...ttls.keys()].find(k => k.endsWith("run-ttl1:0"))!;
+    expect(ttls.get(receiptKey)).toEqual({ value: 7, unit: "DAYS" });
+  });
+
+  it("preserves regression IDs on transient rate-limit errors, short-circuits parse failures, and allows no-op refactoring candidates", async () => {
+    const policy = await guided();
+    policy.regressions = [
+      { issueId: "856", queueId: "draft-priority", expected: true },
+      { issueId: "857", queueId: "draft-general", expected: true },
+    ];
+    const issuesSpy = vi.spyOn(JiraClient.prototype, "issues").mockResolvedValue([
+      { id: "856", key: "HD-856", fields: { projectId: "74", issueTypeId: "6", priorityId: "7", labels: ["VIP"] } },
+      { id: "857", key: "HD-857", fields: { projectId: "74", issueTypeId: "6", priorityId: "9", labels: [] } },
+    ]);
+    const saved = await invoke<Policy>("save", { policy });
+
+    // Transient 429 during load must NOT wipe saved regression IDs
+    issuesSpy.mockRejectedValueOnce(new JiraError("RATE_LIMITED", "Retry after 5 seconds", 429));
+    const reloaded = await invoke<Workspace>("load", {});
+    expect(reloaded.policy.regressions.map(r => r.issueId)).toEqual(["856", "857"]);
+    expect(reloaded.notices.some(n => n.includes("Retry"))).toBe(true);
+
+    // Parse error short-circuits observe() without calling stableMatch()
+    const matchSpy = vi.spyOn(JiraClient.prototype, "stableMatch");
+    vi.mocked(JiraClient.prototype.parse).mockResolvedValueOnce([["Bad JQL syntax"]]);
+    const badCheck = await invoke("check", { policy: saved });
+    expect(badCheck).toMatchObject({ model: { status: "UNKNOWN", complete: false }, jiraStatus: "NOT_CHECKED" });
+    expect(matchSpy).not.toHaveBeenCalled();
+
+    // Equivalent ORDER BY refactoring with zero model membership changes passes Jira confirmation
+    const fixedPolicy = {
+      ...saved,
+      queues: saved.queues.map(q => q.id === "draft-general"
+        ? { ...q, jql: saved.scope + " AND (priority != 7 OR (priority = 7 AND (labels != VIP OR labels IS EMPTY)))" }
+        : q),
+    };
+    const reorderedJql = fixedPolicy.queues[1].jql + " ORDER BY created DESC";
+    matchSpy.mockResolvedValueOnce({
+      status: "STABLE",
+      matches: [["856"], ["857"], ["856", "857"], ["856", "857"], ["856"], ["856"], ["857"]]
+        .map(matchedIssues => ({ matchedIssues, errors: [] })),
+    });
+    const refactored = await invoke<CandidateResult>("compare", {
+      policy: fixedPolicy, queueId: "draft-general", jql: reorderedJql,
+    });
+    expect(refactored.safe).toBe(true);
+    expect(refactored.jiraStatus).toBe("JIRA_CONFIRMED");
+    expect(refactored.before.states).toEqual([]);
+    expect(refactored.after.states).toEqual([]);
   });
 
   it("does not save after administration rights change during validation", async () => {

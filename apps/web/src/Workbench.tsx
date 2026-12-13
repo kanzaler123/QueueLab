@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowRight, BookmarkPlus, Check, CheckCircle2, ChevronLeft, ChevronRight, CircleHelp,
   CircleX, FlaskConical, GitCompareArrows, Grid2x2, Minus, ShieldAlert, X,
 } from "lucide-react";
 import type { CheckRun, Domain, Policy, Witness } from "../../../packages/contracts";
-import { Badge, JiraBadge, Notice, labelName, priorityName, workflowName } from "./ui";
+import { Badge, CopyButton, JiraBadge, Notice, labelName, priorityName, workflowName } from "./ui";
 
 type Props = {
   policy: Policy;
@@ -73,6 +73,12 @@ function Summary({ run, synthetic }: Pick<Props, "run" | "synthetic">) {
   );
 }
 
+type MatrixRow = {
+  key: string;
+  cells: Map<string | null | undefined, Witness>;
+  searchText: string;
+};
+
 function Matrix({ run, domain, selected, select }: {
   run: CheckRun;
   domain: Domain;
@@ -80,32 +86,65 @@ function Matrix({ run, domain, selected, select }: {
   select: (item: Witness) => void;
 }) {
   const [failOnly, setFailOnly] = useState(false);
-  const groups = new Map<string, Map<string | null | undefined, Witness>>();
-  const columns = new Set<string | null | undefined>();
-  for (const state of run.states) {
-    if (failOnly && !state.violations.length) continue;
-    const key = JSON.stringify([state.fields.labels, !!state.fields.otherLabel, state.fields.statusId,
-      state.fields.resolutionId, state.fields.selectIds]);
-    if (!groups.has(key)) groups.set(key, new Map());
-    groups.get(key)!.set(state.fields.priorityId, state);
-    columns.add(state.fields.priorityId);
-  }
-  const rows = Array.from(groups.values());
-  const index = rows.findIndex(row => row.get(selected.fields.priorityId) === selected);
-  const page = Math.max(0, Math.floor(index / 8));
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+
+  const { allRows, columns } = useMemo(() => {
+    const groups = new Map<string, Map<string | null | undefined, Witness>>();
+    const cols = new Set<string | null | undefined>();
+    for (const state of run.states) {
+      if (failOnly && !state.violations.length) continue;
+      const key = JSON.stringify([state.fields.labels, !!state.fields.otherLabel, state.fields.statusId,
+        state.fields.resolutionId, state.fields.selectIds]);
+      let row = groups.get(key);
+      if (!row) {
+        row = new Map();
+        groups.set(key, row);
+      }
+      row.set(state.fields.priorityId, state);
+      cols.add(state.fields.priorityId);
+    }
+    const list: MatrixRow[] = [];
+    for (const [key, cells] of groups.entries()) {
+      const sample = [...cells.values()][0];
+      const text = `${labelName(sample.fields)} ${workflowName(domain, sample.fields)} ${[...cells.values()].flatMap(c => c.violations.map(v => v.kind)).join(" ")}`.toLowerCase();
+      list.push({ key, cells, searchText: text });
+    }
+    return { allRows: list, columns: [...cols] };
+  }, [run.states, failOnly, domain]);
+
+  const rows = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return needle ? allRows.filter(row => row.searchText.includes(needle)) : allRows;
+  }, [allRows, query]);
+
+  const totalPages = Math.max(1, Math.ceil(rows.length / 8));
+  const safePage = Math.min(page, totalPages - 1);
   const complete = run.model.complete && run.model.status !== "UNKNOWN" && run.validity === "CURRENT";
-  const changePage = (number: number) => select([...rows[number * 8].values()][0]);
 
   return (
     <section className="panel stack matrix-panel">
       <div className="row between wrap">
         <h2 className="row"><Grid2x2 />Boundary cases</h2>
-        <div className="segmented" role="group" aria-label="Filter cases">
-          <button onClick={() => setFailOnly(false)} aria-pressed={!failOnly}>All {run.states.length}</button>
-          <button disabled={!run.witnesses.length} aria-pressed={failOnly} onClick={() => {
-            if (!selected.violations.length) select(run.states.find(w => w.violations.length)!);
-            setFailOnly(true);
-          }}>Failed {run.witnesses.length}</button>
+        <div className="row wrap">
+          {allRows.length > 8 && (
+            <input
+              className="matrix-filter"
+              type="search"
+              aria-label="Filter boundary rows"
+              placeholder="Filter labels, status, field..."
+              value={query}
+              onChange={event => { setQuery(event.target.value); setPage(0); }}
+            />
+          )}
+          <div className="segmented" role="group" aria-label="Filter cases">
+            <button onClick={() => { setFailOnly(false); setPage(0); }} aria-pressed={!failOnly}>All {run.states.length}</button>
+            <button disabled={!run.witnesses.length} aria-pressed={failOnly} onClick={() => {
+              if (!selected.violations.length) select(run.states.find(w => w.violations.length)!);
+              setFailOnly(true);
+              setPage(0);
+            }}>Failed {run.witnesses.length}</button>
+          </div>
         </div>
       </div>
       <div className="scroll">
@@ -113,14 +152,14 @@ function Matrix({ run, domain, selected, select }: {
           <thead>
             <tr>
               <th scope="col" className="axis">Labels <ArrowRight size={14} /> Priority</th>
-              {[...columns].map(id => <th scope="col" key={String(id)}>{priorityName(domain, id)}</th>)}
+              {columns.map(id => <th scope="col" key={String(id)}>{priorityName(domain, id)}</th>)}
             </tr>
           </thead>
           <tbody>
-            {rows.slice(page * 8, page * 8 + 8).map((row, i) => {
-              const fields = [...row.values()][0].fields;
+            {rows.slice(safePage * 8, safePage * 8 + 8).map(row => {
+              const fields = [...row.cells.values()][0].fields;
               const workflow = workflowName(domain, fields);
-              return <tr key={i}>
+              return <tr key={row.key}>
                 <th scope="row">
                   {workflow && <div>{workflow}</div>}
                   <div className="labels">
@@ -129,8 +168,8 @@ function Matrix({ run, domain, selected, select }: {
                     {!fields.labels?.length && !fields.otherLabel && <span className="muted">{labelName(fields)}</span>}
                   </div>
                 </th>
-                {[...columns].map(id => {
-                  const item = row.get(id);
+                {columns.map(id => {
+                  const item = row.cells.get(id);
                   if (!item) return <td key={String(id)}><Minus size={14} aria-label="Not displayed" /></td>;
                   const { tone, icon: Icon, label } = verdict(item, complete);
                   return <td key={String(id)}>
@@ -142,14 +181,23 @@ function Matrix({ run, domain, selected, select }: {
                 })}
               </tr>;
             })}
+            {rows.length === 0 && (
+              <tr><td colSpan={columns.length + 1} className="muted">No rows match the current filter.</td></tr>
+            )}
           </tbody>
         </table>
       </div>
-      {rows.length > 8 && <div className="row end">
-        <button className="icon" aria-label="Previous rows" disabled={!page} onClick={() => changePage(page - 1)}><ChevronLeft /></button>
-        {page + 1} / {Math.ceil(rows.length / 8)}
-        <button className="icon" aria-label="Next rows" disabled={(page + 1) * 8 >= rows.length}
-          onClick={() => changePage(page + 1)}><ChevronRight /></button>
+      {rows.length > 8 && <div className="row end wrap">
+        <button className="icon" aria-label="Previous rows" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}><ChevronLeft /></button>
+        {totalPages > 4 ? (
+          <select aria-label="Matrix page" className="page-jump" value={safePage} onChange={e => setPage(Number(e.target.value))}>
+            {Array.from({ length: totalPages }, (_, idx) => <option key={idx} value={idx}>Page {idx + 1} / {totalPages}</option>)}
+          </select>
+        ) : (
+          <span>{safePage + 1} / {totalPages}</span>
+        )}
+        <button className="icon" aria-label="Next rows" disabled={safePage + 1 >= totalPages}
+          onClick={() => setPage(safePage + 1)}><ChevronRight /></button>
       </div>}
       <p className="muted matrix-note">Each cell is a generated case. <strong>OTHER</strong> represents one or more labels outside the rules.</p>
     </section>
@@ -228,10 +276,10 @@ export function Workbench(props: Props) {
       <details className="panel evidence">
         <summary>Check evidence & scope</summary>
         <dl>
-          <dt>Policy ID</dt><dd>{policy.id}</dd>
-          <dt>Policy fingerprint</dt><dd>{run.policyFingerprint}</dd>
+          <dt>Policy ID</dt><dd className="row wrap"><span>{policy.id}</span><CopyButton value={policy.id} label="policy ID" /></dd>
+          <dt>Policy fingerprint</dt><dd className="row wrap"><span>{run.policyFingerprint}</span><CopyButton value={run.policyFingerprint} label="policy fingerprint" /></dd>
           <dt>Scope</dt><dd><code>{policy.scope}</code></dd>
-          <dt>Model</dt><dd>{model.status} · {model.exploredStates} of {model.totalStates} states explored · Engine {run.engineVersion}</dd>
+          <dt>Model</dt><dd>{model.status} · {model.exploredStates} of {model.totalStates} {model.compressed ? `quotient classes (${model.concreteStates} concrete combinations)` : "states"} explored · Engine {run.engineVersion}</dd>
           <dt>Assumptions</dt><dd>{model.assumptions.join(" ") || "None recorded"}</dd>
           {run.diagnostics.length > 0 && <><dt>Diagnostics</dt><dd>{run.diagnostics.join(" ")}</dd></>}
           <dt>Visible history</dt><dd>{history.status} · {history.observedIssueCount} issues</dd>

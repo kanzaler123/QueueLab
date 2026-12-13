@@ -1,6 +1,6 @@
 import { fingerprint, type History, type JiraStatus, type Policy } from "../../../packages/contracts";
 import { engineVersion } from "../../../packages/contracts/run";
-import { compare, evaluate, referencedSelects } from "../../../packages/engine";
+import { compare, compile, referencedSelects } from "../../../packages/engine";
 import type { JiraClient } from "../../../packages/jira";
 import { type openPolicy, regressionIds, requireInput } from "./policy";
 
@@ -8,7 +8,17 @@ export async function reviewCandidate({ jira, fresh }: Awaited<ReturnType<typeof
   policy: Policy, queueId: string, jql: string) {
   requireInput(typeof jql === "string" && jql.trim() && jql.length <= 4096, "Enter a candidate up to 4096 characters.");
   requireInput(policy.queues.some(q => q.id === queueId), "Choose a queue in this policy.");
-  const result = compare(policy, queueId, jql);
+  const raw = compare(policy, queueId, jql);
+  // Strip bulky per-state snapshots and queue-trace maps unused by Candidate UI or MCP tools
+  // so responses stay well below Forge's 4.8 MB limit even near maxStates = 2,048.
+  const compactWitness = <T extends { matches: Record<string, unknown> }>(w: T): T => ({ ...w, matches: {} });
+  const result = {
+    ...raw,
+    before: { ...raw.before, states: [], witnesses: raw.before.witnesses.map(compactWitness) },
+    after: { ...raw.after, states: [], witnesses: raw.after.witnesses.map(compactWitness) },
+    newFailures: raw.newFailures.map(compactWitness),
+    resolved: raw.resolved.map(compactWitness),
+  };
   const parsed = await jira.parse([jql, policy.scope, ...policy.queues.map(q => q.jql),
     ...policy.targets.map(t => t.when)]);
   const parseErrors = parsed.flat();
@@ -19,8 +29,22 @@ export async function reviewCandidate({ jira, fresh }: Awaited<ReturnType<typeof
       result.before.model.status = "UNKNOWN";
       result.before.model.complete = false;
     }
+    await fresh();
+    const evidence = {
+      ...result,
+      safe: false,
+      parseErrors,
+      jiraStatus: "NOT_CHECKED" as JiraStatus,
+      addedIssueIds: [] as string[],
+      removedIssueIds: [] as string[],
+      expectationFailures: [] as string[],
+      diagnostics: ["Skipped Jira membership observation because JQL parsing failed."],
+      observedIssueCount: 0,
+    };
+    return { ...evidence, resultFingerprint: fingerprint({ engineVersion, policy, queueId, jql, evidence }) };
   }
-  const { history, ...observation } = await observe(jira, policy, { queueId, jql });
+  const expectChange = !result.after.model.complete || result.added.length > 0 || result.removed.length > 0;
+  const { history, ...observation } = await observe(jira, policy, { queueId, jql, expectChange });
   await fresh();
   const safe = result.safe && !parseErrors.length && !history.expectationFailures.length
     && history.status === "COMPLETE_FOR_SCOPE" && observation.jiraStatus === "JIRA_CONFIRMED";
@@ -29,7 +53,11 @@ export async function reviewCandidate({ jira, fresh }: Awaited<ReturnType<typeof
   return { ...evidence, resultFingerprint: fingerprint({ engineVersion, policy, queueId, jql, evidence }) };
 }
 
-export async function observe(jira: JiraClient, policy: Policy, candidate?: { queueId: string; jql: string }) {
+export async function observe(
+  jira: JiraClient,
+  policy: Policy,
+  candidate?: { queueId: string; jql: string; expectChange?: boolean },
+) {
   const projectId = policy.domain.project.id;
   const ids = regressionIds(policy);
   const queries = [...policy.queues.map(q => q.jql), policy.scope, ...policy.targets.map(t => t.when)];
@@ -74,10 +102,12 @@ export async function observe(jira: JiraClient, policy: Policy, candidate?: { qu
         diagnostics.push(`${native.name}: native queue membership differs from jql/match.`);
       }
     }
+    const compiled = compile(queries[index], policy.domain);
+    const matched = new Set(row.matchedIssues);
     for (const issue of issues) {
-      const local = evaluate(queries[index], issue.fields, policy.domain).match;
+      const local = compiled.test(issue.fields).match;
       if (local === "unknown") unknown = true;
-      else if (row.matchedIssues.includes(issue.id) !== local) {
+      else if (matched.has(issue.id) !== local) {
         disagree = true;
         diagnostics.push(`${issue.key}: Jira disagrees with ${names[index]}.`);
       }
@@ -98,7 +128,7 @@ export async function observe(jira: JiraClient, policy: Policy, candidate?: { qu
       result.removedIssueIds = before.matchedIssues.filter(id => !after.matchedIssues.includes(id));
     }
     const scope = matches[policy.queues.length].matchedIssues;
-    if (![...result.addedIssueIds, ...result.removedIssueIds].some(id => scope.includes(id))) {
+    if (candidate.expectChange !== false && ![...result.addedIssueIds, ...result.removedIssueIds].some(id => scope.includes(id))) {
       diagnostics.push("Select a real regression issue affected by this candidate.");
       unknown = true;
     }

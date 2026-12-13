@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Domain, Fields, Policy, Queue, Truth } from "../contracts";
-import { check, compare, evaluate, referencedLabels, representsCase, suggest } from "./index";
+import { check, checkAsync, compare, compareAsync, evaluate, referencedLabels, representsCase, suggest } from "./index";
 
 const domain: Domain = {
   project: { id: "101", key: "HELP", name: "Help desk" },
@@ -37,7 +37,10 @@ describe("Single-select field context", () => {
     expect(evaluate("cf[42] IS EMPTY", sample, scoped).match).toBe("unknown");
     expect(evaluate("cf[42] = 6", medium, domain).match).toBe("unknown");
     expect(evaluate("cf[42] = 8", medium, scoped).match).toBe("unknown");
-    expect(evaluate("Urgency = Medium", medium, scoped).match).toBe("unknown");
+    expect(evaluate("Urgency = Medium", medium, scoped).match).toBe(true);
+    const dup = { ...scoped, selects: [field, { ...field, id: "43" }] };
+    expect(evaluate("Urgency = Medium", medium, dup).match).toBe("unknown");
+    expect(evaluate("cf[42] = Medium", medium, dup).match).toBe(true);
   });
 
   it("checks every option and empty, and protects options outside the context during repairs", () => {
@@ -84,10 +87,14 @@ describe("JQL membership", () => {
     ["priority = undefinedPriority", "unknown"],
     ["priority > 7", "unknown"],
     ["labels IN (alpha, currentUser())", "unknown"],
-    ["NOT (labels = alpha)", "unknown"],
+    ["NOT (labels = alpha)", false],
+    ["NOT (labels = missing)", true],
+    ["NOT (labels = alpha AND priority = 8)", true],
+    ["NOT (assignee = currentUser())", "unknown"],
     ["labels = EMPTY", "unknown"],
     ['labels = "not valid"', "unknown"],
-    ["labels IS NULL", "unknown"],
+    ["labels IS NULL", false],
+    ["labels IS NOT NULL", true],
     ["labels WAS alpha", "unknown"],
     ["labels = alpha ORDER BY", "unknown"],
     ["labels = alpha AND", "unknown"],
@@ -152,6 +159,9 @@ describe("finite model", () => {
     expect(representsCase(model, { ...observed, resolutionId: undefined }, ["a", "b"])).toBe(false);
     expect(representsCase(model, { ...observed, statusId: "6" }, ["a", "b"])).toBe(false);
     expect(representsCase(model, { ...observed, projectId: "111" }, ["a", "b"])).toBe(false);
+    const nullModel: Fields = { projectId: "101", issueTypeId: "24", priorityId: null, labels: [], otherLabel: false };
+    expect(representsCase(nullModel, { projectId: "101", issueTypeId: "24", priorityId: null, labels: [] }, [])).toBe(true);
+    expect(representsCase(nullModel, { projectId: "101", issueTypeId: "24", labels: [] }, [])).toBe(false);
   });
 
   it("preserves the OTHER-only counterexample and all combinations, including a label named OTHER", () => {
@@ -363,5 +373,77 @@ describe("candidate comparison", () => {
     expect(diff.safe).toBe(true);
     expect(diff.added).toEqual(original.witnesses.map(w => w.fields));
     expect(diff.removed).toHaveLength(0);
+  });
+
+  it("supports statusCategory, lossless quotient compression, capped outsideScope, multi-overlap repair, and async checks", async () => {
+    const richDomain: Domain = {
+      ...domain,
+      priorities: [1, 2, 3, 4, 5, 6, 7].map(i => ({ id: String(i), name: `P${i}` })),
+      statuses: [
+        { id: "10", name: "Waiting", category: { id: "2", key: "new", name: "To Do" } },
+        { id: "11", name: "Triaged", category: { id: "2", key: "new", name: "To Do" } },
+        { id: "12", name: "Working", category: { id: "4", key: "indeterminate", name: "In Progress" } },
+        { id: "13", name: "Escalated", category: { id: "4", key: "indeterminate", name: "In Progress" } },
+        { id: "14", name: "Resolved", category: { id: "3", key: "done", name: "Done" } },
+        { id: "15", name: "Closed", category: { id: "3", key: "done", name: "Done" } },
+      ],
+    };
+    const issueOpen: Fields = { projectId: "101", issueTypeId: "24", priorityId: "1", statusId: "10", labels: ["vip"] };
+    const issueDone: Fields = { ...issueOpen, statusId: "14" };
+    expect(evaluate('statusCategory != "Done"', issueOpen, richDomain).match).toBe(true);
+    expect(evaluate('statusCategory != "Done"', issueDone, richDomain).match).toBe(false);
+    expect(evaluate("statusCategory IN (new, indeterminate)", issueOpen, richDomain).match).toBe(true);
+
+    // 7 priorities * 6 statuses * 2 resolutions * 2^(4+1) = 2,688 > 2,048 -> compresses losslessly within budget!
+    const largePolicy = policy(
+      'project = 101 AND issuetype = 24 AND statusCategory != Done AND resolution IS NULL AND priority = 1 AND labels IN (a, b, c, d)',
+      'project = 101 AND issuetype = 24 AND statusCategory != Done AND resolution IS NULL AND NOT (priority = 1 AND labels IN (a, b, c, d))',
+      { domain: richDomain, scope: "project = 101 AND issuetype = 24 AND statusCategory != Done AND resolution IS NULL" },
+    );
+    const compressed = check(largePolicy);
+    expect(compressed.model.complete).toBe(true);
+    expect(compressed.model.status).toBe("PASS_MODEL");
+    expect(compressed.model.compressed).toBe(true);
+    expect(compressed.model.concreteStates).toBe(2688);
+    expect(compressed.model.exploredStates).toBeLessThan(2048);
+
+    // Bounded outsideScope retains exact count while capping array length
+    const leaked = compare(largePolicy, "b", "priority != 1", { maxOutsideScope: 5 });
+    expect(leaked.safe).toBe(false);
+    expect(leaked.outsideScope).toHaveLength(5);
+    expect(leaked.outsideScopeCount).toBeGreaterThan(5);
+
+    // Multi-overlap removal handles two exclusive queues in one suggestion
+    const multiOverlap = policy("labels = a", "labels = b", {
+      scope: "project = 101 AND issuetype = 24",
+      exclusive: [["a", "c"], ["b", "c"]],
+    });
+    multiOverlap.queues.push({ id: "c", name: "C", kind: "draft", role: "business", jql: "project = 101 AND issuetype = 24" });
+    const overlapWitness = check(multiOverlap).witnesses.find(w => w.violations.filter(v => v.kind === "overlap").length === 2)!;
+    const repaired = suggest(multiOverlap, "c", overlapWitness)!;
+    expect(repaired).toBeTruthy();
+    expect(compare(multiOverlap, "c", repaired).safe).toBe(true);
+
+    // Simplified suggestion factors shared project/issuetype and omits impossible priority IS EMPTY
+    const cleanPolicy = policy(
+      'project = 101 AND issuetype = 24 AND priority = 7 AND labels = "VIP"',
+      "project = 101 AND issuetype = 24 AND priority != 7",
+      { scope: "project = 101 AND issuetype = 24", exclusive: [["a", "b"]] },
+    );
+    const cleanJql = suggest(cleanPolicy, "b", check(cleanPolicy).witnesses[0])!;
+    expect(cleanJql).not.toMatch(/priority IS EMPTY/i);
+    expect(cleanJql.startsWith("project = 101 AND issuetype = 24 AND (")).toBe(true);
+    expect(compare(cleanPolicy, "b", cleanJql).safe).toBe(true);
+
+    // Async variants match sync results and respect AbortSignal
+    let ticks = 0;
+    const asyncCheck = await checkAsync(cleanPolicy, { onProgress: () => { ticks++; } });
+    expect(asyncCheck.model).toEqual(check(cleanPolicy).model);
+    expect(ticks).toBeGreaterThan(0);
+    const asyncCmp = await compareAsync(cleanPolicy, "b", cleanJql);
+    expect(asyncCmp.safe).toBe(true);
+    const abort = new AbortController();
+    abort.abort();
+    expect((await checkAsync(cleanPolicy, { signal: abort.signal })).model.status).toBe("UNKNOWN");
   });
 });

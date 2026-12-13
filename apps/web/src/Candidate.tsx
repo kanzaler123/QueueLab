@@ -1,11 +1,74 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowRight, Copy, ExternalLink, GitCompareArrows, RefreshCw, WandSparkles } from "lucide-react";
 import * as client from "../../../packages/client";
 import type { CandidateResult, Domain, Fields, Policy, Witness } from "../../../packages/contracts";
-import { Badge, JiraBadge, Notice, count, labelName, priorityName, workflowName, type StartTask } from "./ui";
+import { Badge, CopyButton, JiraBadge, Notice, count, labelName, priorityName, workflowName, type StartTask } from "./ui";
+
+const PAGE_LIMIT = 50;
+
+function tokenize(jql: string): string[] {
+  return jql.match(/"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[(),]|\S+/g) ?? [];
+}
+
+function JqlDiff({ before, after }: { before: string; after: string }) {
+  const tokens = useMemo(() => {
+    const a = tokenize(before);
+    const b = tokenize(after);
+    if (!a.length || !b.length || a.length * b.length > 40_000) return undefined;
+    const dp = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+    for (let i = a.length - 1; i >= 0; i--) {
+      for (let j = b.length - 1; j >= 0; j--) {
+        dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    const out: { kind: "same" | "del" | "ins"; text: string }[] = [];
+    let i = 0, j = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { out.push({ kind: "same", text: a[i] }); i++; j++; }
+      else if (dp[i + 1][j] >= dp[i][j + 1]) { out.push({ kind: "del", text: a[i] }); i++; }
+      else { out.push({ kind: "ins", text: b[j] }); j++; }
+    }
+    while (i < a.length) out.push({ kind: "del", text: a[i++] });
+    while (j < b.length) out.push({ kind: "ins", text: b[j++] });
+    return out;
+  }, [before, after]);
+
+  if (!tokens) return null;
+  return (
+    <div className="jql-diff" aria-label="JQL token differences">
+      {tokens.map((tok, idx) => (
+        <span key={idx}>
+          {idx > 0 ? " " : ""}
+          {tok.kind === "ins" ? <ins>{tok.text}</ins> : tok.kind === "del" ? <del>{tok.text}</del> : tok.text}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function PagedList<T>({ items, total, render }: { items: T[]; total?: number; render: (item: T, index: number) => React.ReactNode }) {
+  const [shown, setShown] = useState(PAGE_LIMIT);
+  if (!items.length) return <p>None observed.</p>;
+  const slice = items.slice(0, shown);
+  const fullTotal = total ?? items.length;
+  return (
+    <>
+      {slice.map((item, i) => render(item, i))}
+      {shown < items.length && (
+        <button type="button" className="subtle" onClick={() => setShown(s => s + PAGE_LIMIT)}>
+          Show {Math.min(PAGE_LIMIT, items.length - shown)} more ({items.length - shown} remaining)
+        </button>
+      )}
+      {fullTotal > items.length && shown >= items.length && (
+        <p className="muted">Showing first {items.length} of {fullTotal} total matches.</p>
+      )}
+    </>
+  );
+}
 
 function Changes({ domain, result }: { domain: Domain; result: CandidateResult }) {
   const { before, after, outsideScope, newFailures, resolved } = result;
+  const outsideTotal = result.outsideScopeCount ?? outsideScope.length;
   const label = (fields: Fields) => [
     fields.projectId !== domain.project.id && `Project ${fields.projectId}`,
     fields.issueTypeId !== domain.issueType.id && `Type ${fields.issueTypeId}`,
@@ -14,10 +77,10 @@ function Changes({ domain, result }: { domain: Domain; result: CandidateResult }
     `Labels · ${labelName(fields)}`,
   ].filter(Boolean).join(" / ");
   const rows = [
-    { name: "Added to queue", fields: result.added },
-    { name: "Removed from queue", fields: result.removed },
-    { name: "Changed outside scope", fields: outsideScope },
-    { name: "Resolved cases", fields: resolved.map(w => w.fields) },
+    { name: "Added to queue", fields: result.added, total: result.added.length },
+    { name: "Removed from queue", fields: result.removed, total: result.removed.length },
+    { name: "Changed outside scope", fields: outsideScope, total: outsideTotal },
+    { name: "Resolved cases", fields: resolved.map(w => w.fields), total: resolved.length },
   ];
 
   return (
@@ -35,28 +98,39 @@ function Changes({ domain, result }: { domain: Domain; result: CandidateResult }
       </div>
       {[...after.model.unsupported, ...result.diagnostics].map((d, i) => <Notice key={i} tone="warning">{d}</Notice>)}
       {[...result.parseErrors, ...result.expectationFailures].map((d, i) => <Notice key={i} tone="danger">{d}</Notice>)}
-      {outsideScope.length > 0 && <Notice tone="danger">This change would affect requests outside your scope.</Notice>}
+      {outsideTotal > 0 && <Notice tone="danger">This change would affect {count(outsideTotal, "request")} outside your scope.</Notice>}
       {result.resultFingerprint && <details className="change-row">
         <summary>Comparison evidence</summary>
         <p>{count(result.observedIssueCount ?? 0, "observed Jira issue")}</p>
-        <p>Result fingerprint · <code>{result.resultFingerprint}</code></p>
+        <div className="row wrap">
+          <span>Result fingerprint · <code>{result.resultFingerprint}</code></span>
+          <CopyButton value={result.resultFingerprint} label="result fingerprint" />
+        </div>
       </details>}
       {rows.map(row => <details key={row.name} className="change-row">
-        <summary>{row.name} ({row.fields.length})</summary>
-        {row.fields.length ? row.fields.map((fields, i) => <p key={i}>{label(fields)}</p>) : <p>None observed.</p>}
+        <summary>{row.name} ({row.total})</summary>
+        <PagedList items={row.fields} total={row.total} render={(fields, i) => <p key={i}>{label(fields)}</p>} />
       </details>)}
       {[{ name: "New failures", items: newFailures }, { name: "All candidate failures", items: after.witnesses }].map(row =>
         <details key={row.name} className="change-row" open={row.items.length > 0}>
           <summary>{row.name} ({row.items.length})</summary>
-          {row.items.length ? row.items.map((item, i) =>
-            <p key={i}><strong>{label(item.fields)}</strong> · {item.violations.map(v => v.message).join(" ")}</p>)
-            : <p>None observed.</p>}
+          <PagedList items={row.items} render={(item, i) =>
+            <p key={i}><strong>{label(item.fields)}</strong> · {item.violations.map(v => v.message).join(" ")}</p>} />
         </details>)}
       <h3>Regression membership changes</h3>
       <p>Added · {result.addedIssueIds.join(", ") || "None observed"}</p>
       <p>Removed · {result.removedIssueIds.join(", ") || "None observed"}</p>
     </section>
   );
+}
+
+function initialQueueFor(policy: Policy, item?: Witness): string {
+  const first = item?.violations[0];
+  if (!first) return "";
+  if (first.queueIds.length === 1 && policy.queues.some(q => q.id === first.queueIds[0])) {
+    return first.queueIds[0];
+  }
+  return "";
 }
 
 type Props = {
@@ -69,8 +143,10 @@ type Props = {
 };
 
 export function Candidate({ policy, synthetic, item, start, stage, recheck }: Props) {
-  const [queueId, setQueueId] = useState("");
-  const [jql, setJql] = useState("");
+  const defaultId = initialQueueFor(policy, item);
+  const defaultQueue = policy.queues.find(q => q.id === defaultId);
+  const [queueId, setQueueId] = useState(defaultId);
+  const [jql, setJql] = useState(defaultQueue?.jql ?? "");
   const [result, setResult] = useState<CandidateResult>();
   const [copied, setCopied] = useState(false);
   const queue = policy.queues.find(q => q.id === queueId);
@@ -80,7 +156,7 @@ export function Candidate({ policy, synthetic, item, start, stage, recheck }: Pr
     setResult(undefined);
   };
   const actionable = result?.safe && result.after.model.complete && result.after.model.status === "PASS_MODEL" &&
-    !result.parseErrors.length && !result.expectationFailures.length && !result.outsideScope.length &&
+    !result.parseErrors.length && !result.expectationFailures.length && (result.outsideScopeCount ?? result.outsideScope.length) === 0 &&
     result.jiraStatus !== "JIRA_DISAGREES" && result.jiraStatus !== "PENDING_INDEX";
 
   return (
@@ -112,6 +188,7 @@ export function Candidate({ policy, synthetic, item, start, stage, recheck }: Pr
               <textarea rows={5} value={jql} onChange={event => update(event.target.value)} />
             </label>
           </div>
+          {jql.trim() && jql !== queue.jql && <JqlDiff before={queue.jql} after={jql} />}
           <div className="row wrap end">
             {item && item.violations.length > 0 && <button onClick={() => start("Generating a candidate", async ({ signal }) => {
               const next = await client.suggest(policy, queueId, item);

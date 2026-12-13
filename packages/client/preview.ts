@@ -14,6 +14,7 @@ function history(policy: Policy) {
   const failures: string[] = [];
   const observed = new Set<string>();
   let partial = false;
+  const compiled = new Map<string, engine.CompiledQuery>();
   for (const test of policy.regressions) {
     const queue = policy.queues.find(q => q.id === test.queueId);
     const fields = samples[test.issueId];
@@ -22,7 +23,12 @@ function history(policy: Policy) {
       continue;
     }
     observed.add(test.issueId);
-    const { match } = engine.evaluate(queue.jql, fields, policy.domain);
+    let query = compiled.get(queue.id);
+    if (!query) {
+      query = engine.compile(queue.jql, policy.domain);
+      compiled.set(queue.id, query);
+    }
+    const { match } = query.test(fields);
     if (match === "unknown") partial = true;
     else if (match !== test.expected) failures.push(`Sample ${test.issueId} · ${queue.name}`);
   }
@@ -58,23 +64,25 @@ export function save(policy: Policy): Policy {
   return updated;
 }
 
-export function check(policy: Policy, options?: EngineOptions) {
+export async function check(policy: Policy, options?: EngineOptions) {
   const start = new Date().toISOString();
-  const analysis = engine.check(policy, options);
+  const analysis = await engine.checkAsync(policy, options);
   return report(policy, analysis, "preview", start, history(policy),
     ["Synthetic samples only. No Jira issues were read."]);
 }
 
-export function compare(policy: Policy, queueId: string, jql: string, options?: EngineOptions): CandidateResult {
-  const diff = engine.compare(policy, queueId, jql, options);
+export async function compare(policy: Policy, queueId: string, jql: string, options?: EngineOptions): Promise<CandidateResult> {
+  const diff = await engine.compareAsync(policy, queueId, jql, options);
   const updated = { ...policy, queues: policy.queues.map(q => q.id === queueId ? { ...q, jql } : q) };
   const result = history(updated);
   const addedIssueIds: string[] = [], removedIssueIds: string[] = [];
   const original = policy.queues.find(q => q.id === queueId)!;
+  const compiledOriginal = engine.compile(original.jql, policy.domain);
+  const compiledCandidate = engine.compile(jql, policy.domain);
   for (const id of new Set(policy.regressions.map(r => r.issueId))) {
     if (!samples[id]) continue;
-    const a = engine.evaluate(original.jql, samples[id], policy.domain).match;
-    const b = engine.evaluate(jql, samples[id], policy.domain).match;
+    const a = compiledOriginal.test(samples[id]).match;
+    const b = compiledCandidate.test(samples[id]).match;
     if (a === false && b === true) addedIssueIds.push(id);
     if (a === true && b === false) removedIssueIds.push(id);
   }

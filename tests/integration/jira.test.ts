@@ -96,11 +96,35 @@ describe("Jira caller and scope", () => {
     await expect(repeated.client.importProject("37")).rejects.toMatchObject({ code: "PARTIAL" });
   });
 
-  it("checks native membership on both sides of a queue change", async () => {
+  it("checks native membership on both sides of a queue change, stops early once found, and bounds oversized queues", async () => {
     const fixed = scripted(queue, page([issue("8")], 0, false), page([issue("9")], 1), queue);
     expect(await fixed.client.queueMembership("8", queue, ["9", "4"])).toEqual(["9"]);
     const modified = scripted(queue, page([]), { ...queue, jql: "labels = y" });
     await expect(modified.client.queueMembership("8", queue, ["9"])).rejects.toMatchObject({ code: "SOURCE_CHANGED" });
+    // Early stop: target ID 8 found on page 1 -> stops without requesting page 2!
+    const early = scripted(queue, page([issue("8")], 0, false), queue);
+    expect(await early.client.queueMembership("8", queue, ["8"])).toEqual(["8"]);
+    expect(early.calls).toHaveLength(3);
+    // Max pages cap: refuses unbounded queue pagination
+    const huge = scripted(queue, page([issue("1")], 0, false), page([issue("2")], 1, false));
+    await expect(huge.client.queueMembership("8", queue, ["99"], 2)).rejects.toMatchObject({ code: "PARTIAL" });
+  });
+
+  it("can skip queue pagination on lightweight project checks, preserves statusCategory, and retries transient 503 reads once", async () => {
+    const lite = scripted(permissions(), page([desk]));
+    const proj = await lite.client.importProject("37", { includeQueues: false });
+    expect(proj.queues).toEqual([]);
+    expect(lite.calls).toHaveLength(2);
+    const withCat = scripted([{
+      id: "3", name: "Incident",
+      statuses: [{ id: "8", name: "Open", statusCategory: { id: 2, key: "new", name: "To Do" } }],
+    }]);
+    expect((await withCat.client.issueTypes("37"))[0].statuses).toEqual([
+      { id: "8", name: "Open", category: { id: "2", key: "new", name: "To Do" } },
+    ]);
+    const flaky = scripted(response({}, 503), permissions());
+    expect((await flaky.client.permissions("37")).browse).toBe(true);
+    expect(flaky.calls).toHaveLength(2);
   });
 
   it("identifies required fields, type-specific options and metadata drift", async () => {

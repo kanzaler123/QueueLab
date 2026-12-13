@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Download, FlaskConical, RefreshCw, Trash2 } from "lucide-react";
 import * as client from "../../../packages/client";
 import type { Fixture, FixturePlan, OracleReport, Policy, Witness, Workspace } from "../../../packages/contracts";
+import { representsCase } from "../../../packages/engine/case";
 import { OracleMatrix } from "./OracleMatrix";
 import { Badge, Dialog, Notice, count, download, labelName, priorityName, workflowName, type StartTask } from "./ui";
 
@@ -10,9 +11,20 @@ type Props = {
   workspace: Workspace;
   start: StartTask;
   selected?: Witness;
-  setFixtures: (items: Fixture[]) => void;
+  setFixtures: (updater: Fixture[] | ((previous: Fixture[]) => Fixture[])) => void;
   verified: (issueId: string, report: OracleReport) => void;
 };
+
+function combineFixtures(base: Fixture[], records: Fixture[]) {
+  const merged = new Map<string, Fixture>();
+  for (const item of [...base, ...records]) {
+    const key = item.runId + "/" + item.index;
+    const prior = merged.get(key);
+    if (prior?.status === "DELETED" || (prior?.status === "CREATED" && item.status === "RESERVED")) continue;
+    merged.set(key, item);
+  }
+  return [...merged.values()];
+}
 
 export function JiraChecks({ policy, workspace, start, selected, setFixtures, verified }: Props) {
   const { domain } = policy;
@@ -30,27 +42,31 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
   const validIds = issueIds.length > 0 && issueIds.length <= 50 && issueIds.every(id => /^[1-9]\d*$/.test(id));
 
   const mergeRecords = (records: Fixture[]) => {
-    const merged = new Map<string, Fixture>();
-    for (const item of [...workspace.fixtures, ...records]) {
-      const key = item.runId + "/" + item.index;
-      const prior = merged.get(key);
-      if (prior?.status === "DELETED" || (prior?.status === "CREATED" && item.status === "RESERVED")) continue;
-      merged.set(key, item);
-    }
-    const items = [...merged.values()];
-    setFixtures(items);
-    return items;
+    let result: Fixture[] = [];
+    setFixtures(previous => {
+      result = combineFixtures(previous, records);
+      return result;
+    });
+    return result;
   };
-  const refresh = async (receipts: Fixture[] = []) => {
-    const fresh = await client.load(domain.issueType.id, runIds);
+
+  const refresh = async (receipts: Fixture[] = [], extraRuns: string[] = []) => {
+    const requestedRuns = [...new Set([...runIds, ...extraRuns])];
+    const fresh = await client.load(domain.issueType.id, requestedRuns);
     const deleted = new Set(fresh.fixtures.filter(f => f.status === "DELETED").map(f => f.issueId));
-    if (issueIds.some(id => deleted.has(id))) {
-      setReport(undefined);
-      setCaseId("");
-      setIds(previous => previous.split(/[\s,]+/).filter(id => id && !deleted.has(id)).join(", "));
+    if (deleted.size) {
+      setIds(previous => {
+        const list = previous.split(/[\s,]+/).filter(Boolean);
+        if (list.some(id => deleted.has(id))) {
+          setReport(undefined);
+          setCaseId("");
+        }
+        return list.filter(id => !deleted.has(id)).join(", ");
+      });
     }
     return mergeRecords([...fresh.fixtures, ...receipts]);
   };
+
   function runOracle(exportResult = false) {
     setReport(undefined);
     setCaseId("");
@@ -60,7 +76,7 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
       setReport(result);
       if (exportResult) download("queuelab-oracle", result);
       if (selected && result.status === "JIRA_CONFIRMED") {
-        const { referencedLabels, representsCase } = await import("../../../packages/engine");
+        const { referencedLabels } = await import("../../../packages/engine");
         signal.throwIfAborted();
         const labels = referencedLabels(policy);
         const issue = result.issues.find(i => representsCase(selected.fields, i.fields, labels));
@@ -86,6 +102,7 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
     setCaseId("");
     start("Creating test issues", async ({ signal, onProgress }) => {
       const created: Fixture[] = [];
+      let primaryError: unknown;
       try {
         for (let i = 0; i < batch.cases.length; i++) {
           signal.throwIfAborted();
@@ -95,8 +112,15 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
           setIds(created.map(f => f.issueId).join(", "));
           onProgress(i + 1, batch.cases.length);
         }
+      } catch (err) {
+        primaryError = err;
+        throw err;
       } finally {
-        await refresh(created);
+        try {
+          await refresh(created, [batch.runId]);
+        } catch (refreshError) {
+          if (!primaryError) throw refreshError;
+        }
       }
     }, "batch");
   }
@@ -105,16 +129,28 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
     setReport(undefined);
     start("Cleaning up registered test issues", async ({ signal, onProgress }) => {
       const deleted: Fixture[] = [];
+      const extraRuns = [...new Set(items.map(item => item.runId))];
+      let primaryError: unknown;
       try {
         for (const [index, fixture] of items.entries()) {
           signal.throwIfAborted();
-          deleted.push(await client.cleanupFixture(fixture.runId, fixture.index));
-          mergeRecords(deleted);
-          setIds("");
+          const receipt = await client.cleanupFixture(fixture.runId, fixture.index);
+          deleted.push(receipt);
+          mergeRecords([receipt]);
+          if (receipt.issueId) {
+            setIds(previous => previous.split(/[\s,]+/).filter(id => id && id !== receipt.issueId).join(", "));
+          }
           onProgress(index + 1, items.length);
         }
+      } catch (err) {
+        primaryError = err;
+        throw err;
       } finally {
-        await refresh(deleted);
+        try {
+          await refresh(deleted, extraRuns);
+        } catch (refreshError) {
+          if (!primaryError) throw refreshError;
+        }
       }
     }, "batch");
   }
@@ -243,7 +279,7 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
           start("Verifying the issue marker", async () => {
             const recovered = await client.recoverFixture(recovery.runId, recovery.index, recoveryId);
             mergeRecords([recovered]);
-            await refresh([recovered]);
+            await refresh([recovered], [recovery.runId]);
           }, "write");
         }}>Verify & recover</button>
       </Dialog>}

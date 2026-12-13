@@ -70,8 +70,7 @@ export function regressionIds(p: Policy) {
 }
 
 export async function readContext(jira: JiraClient, store: Storage, projectId: string, issueTypeId?: string) {
-  const project = await jira.importProject(projectId);
-  const types = await jira.issueTypes(projectId);
+  const [project, types] = await Promise.all([jira.importProject(projectId), jira.issueTypes(projectId)]);
   const issueTypes = types.map(({ id, name }) => ({ id, name }));
   const selected = issueTypeId === undefined ? types[0] : types.find(t => t.id === issueTypeId);
   requireInput(selected, "Select an issue type available in this project.");
@@ -87,22 +86,25 @@ export async function readContext(jira: JiraClient, store: Storage, projectId: s
     ],
   };
   let canCreate = false;
+  const id = `${projectId}:${issueType.id}`;
+  const metaPromise = project.permissions.create
+    ? jira.createMeta(projectId, issueType.id).catch(error => {
+      if (!(error instanceof JiraError)) throw error;
+      notices.push(`Create metadata unavailable. ${error.message}`);
+      return undefined;
+    })
+    : Promise.resolve(undefined);
+  const [meta, saved] = await Promise.all([metaPromise, store.latest(id)]);
   if (project.permissions.create) {
-    try {
-      const meta = await jira.createMeta(projectId, issueType.id);
+    if (meta) {
       domain.priorities = meta.priorities;
       if (meta.selects) domain.selects = meta.selects;
       domain.complete = meta.priorities.length > 0 && meta.labelsAvailable;
       notices.push(...meta.blockers);
       canCreate = project.permissions.delete && !meta.blockers.length;
-    } catch (error) {
-      if (!(error instanceof JiraError)) throw error;
-      notices.push(`Create metadata unavailable. ${error.message}`);
     }
   } else notices.push("Create Issues permission is required to read the priority domain.");
   if (!project.permissions.delete) notices.push("Fixture creation requires Delete Issues for cleanup.");
-  const id = `${projectId}:${issueType.id}`;
-  const saved = await store.latest(id);
   const source = sourceFingerprint(project);
   let policy: Policy;
   if (saved) {

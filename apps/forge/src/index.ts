@@ -32,8 +32,12 @@ export const handler = makeResolver<Methods>({
         await jira.issues(projectId, regressionIds(policy));
       } catch (error) {
         if (!(error instanceof JiraError)) throw error;
-        policy.regressions = policy.regressions.map(r => ({ ...r, issueId: "" }));
-        notices.push("Regression issues could not all be verified. IDs are hidden. Restore access and reload, or explicitly replace or remove the expectations.");
+        if (error.code === "DENIED") {
+          policy.regressions = policy.regressions.map(r => ({ ...r, issueId: "" }));
+          notices.push("Regression issues could not all be verified. IDs are hidden. Restore access and reload, or explicitly replace or remove the expectations.");
+        } else {
+          notices.push(`Regression issues could not be verified right now (${error.message}). Reload and retry before comparing.`);
+        }
       }
     }
     return { mode: "jira", policy, nativeQueues: project.queues, issueTypes, notices, canCreate,
@@ -64,14 +68,18 @@ export const handler = makeResolver<Methods>({
     const start = new Date().toISOString();
     const { actor, jira, fresh } = await authorized(context, policy);
     const analysis = check(policy);
-    const { history, diagnostics, jiraStatus } = await observe(jira, policy);
     const queries = [policy.scope, ...policy.queues.map(q => q.jql), ...policy.targets.map(t => t.when)];
     const errors = (await jira.parse(queries)).flatMap((messages, i) => messages.map(m => `${queries[i]} · ${m}`));
     if (errors.length) {
       analysis.model.status = "UNKNOWN";
       analysis.model.complete = false;
       analysis.model.unsupported.push(...errors);
+      await fresh();
+      return bounded(report(policy, analysis, actor, start,
+        { status: "PARTIAL", observedIssueCount: 0, expectationFailures: [] },
+        ["Skipped Jira membership observation because JQL parsing failed."], "NOT_CHECKED"));
     }
+    const { history, diagnostics, jiraStatus } = await observe(jira, policy);
     await fresh();
     return bounded(report(policy, analysis, actor, start, history, diagnostics, jiraStatus));
   },
@@ -105,12 +113,12 @@ export const handler = makeResolver<Methods>({
 
   async createFixture({ context, payload: { plan, index, confirmedProjectKey } }) {
     const { actor, projectId, jira, store } = session(context);
-    const project = await jira.importProject(projectId);
+    const project = await jira.importProject(projectId, { includeQueues: false });
     requireInput(confirmedProjectKey === project.projectKey && plan.projectKey === project.projectKey &&
       Number.isSafeInteger(index) && index >= 0 && index < plan.cases.length, "Confirm the previewed test project and case.");
     await store.verify(plan);
     const input = { ...plan.cases[index], projectId, issueTypeId: plan.issueTypeId, runId: plan.runId, index };
-    const record = await jira.createFixture(input, actor, store);
+    const record = await jira.createFixture(input, actor, store, project.permissions);
     requireInput(record.issueId, "Missing ID. Check the fixture ledger.");
     const issue = await jira.issue(projectId, record.issueId);
     requireInput(issue.fields.issueTypeId === plan.issueTypeId && sameCase(input, issue.fields),
@@ -120,13 +128,13 @@ export const handler = makeResolver<Methods>({
 
   async cleanupFixture({ context, payload: { runId, index } }) {
     const { actor, projectId, jira, store } = session(context);
-    await jira.importProject(projectId);
-    return jira.cleanupFixture(projectId, runId, index, actor, store);
+    const project = await jira.importProject(projectId, { includeQueues: false });
+    return jira.cleanupFixture(projectId, runId, index, actor, store, project.permissions);
   },
 
   async recoverFixture({ context, payload: { runId, index, issueId } }) {
     const { actor, projectId, jira, store } = session(context);
-    await jira.importProject(projectId);
+    await jira.importProject(projectId, { includeQueues: false });
     return jira.recoverFixture(projectId, runId, index, issueId, actor, store);
   },
 });

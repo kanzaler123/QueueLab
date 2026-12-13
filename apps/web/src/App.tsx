@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Download, FlaskConical, GitCompareArrows, LayoutDashboard, LoaderCircle,
   Play, RefreshCw, SlidersHorizontal, Workflow,
 } from "lucide-react";
 import * as client from "../../../packages/client";
 import { fingerprint, type CheckRun, type Fixture, type Policy, type Witness, type Workspace } from "../../../packages/contracts";
+import { representsCase } from "../../../packages/engine/case";
 import { Candidate } from "./Candidate";
 import { JiraChecks } from "./JiraChecks";
 import { PolicyEditor } from "./PolicyEditor";
@@ -30,7 +31,10 @@ export function App() {
   const [confirmation, setConfirmation] = useState<{ title: string; text: string; proceed: () => void }>();
   const [busy, setBusy] = useState<{ title: string; mode?: "batch" | "write"; progress?: string }>();
   const controller = useRef<AbortController | null>(null);
-  const dirty = JSON.stringify(workspace?.policy) !== JSON.stringify(policy);
+  const dirty = useMemo(() => {
+    if (!workspace?.policy || !policy) return false;
+    return fingerprint(workspace.policy) !== fingerprint(policy);
+  }, [workspace?.policy, policy]);
   const synthetic = workspace?.mode === "synthetic";
   const native = policy?.queues.filter(q => q.kind === "native").length ?? 0;
   const drafts = (policy?.queues.length ?? 0) - native;
@@ -42,7 +46,17 @@ export function App() {
     setBusy({ title, mode });
     setError("");
     setMessage("");
-    task({ signal, onProgress: (count, total) => setBusy({ title, mode, progress: `${count} / ${total}` }) })
+    let lastProgressAt = 0;
+    task({
+      signal,
+      onProgress: (done, total) => {
+        const now = performance.now();
+        if (done === total || now - lastProgressAt >= 40) {
+          lastProgressAt = now;
+          setBusy({ title, mode, progress: `${done} / ${total}` });
+        }
+      },
+    })
       .catch(reason => {
         if (reason?.name === "AbortError") return;
         setError(reason instanceof Error ? reason.message : "The operation could not be completed.");
@@ -88,8 +102,6 @@ export function App() {
 
   function recheck(current: Policy, queueId: string, jql: string) {
     start("Reloading the Jira queue and checking the policy", async options => {
-      setRun(undefined);
-      show("Policy");
       const data = await client.load(current.domain.issueType.id);
       options.signal.throwIfAborted();
       const queue = data.nativeQueues.find(q => q.id === queueId);
@@ -99,6 +111,7 @@ export function App() {
       const revised = { ...current, sourceFingerprint: data.policy.sourceFingerprint,
         queues: current.queues.map(q => q.id === queueId ? { ...q, jql: queue.jql } : q) };
       const result = await client.check(revised, options);
+      options.signal.throwIfAborted();
       setWorkspace(data);
       change(revised);
       setRun(result);
@@ -108,23 +121,27 @@ export function App() {
   }
 
   function check(next: Policy, save = false, exportResult = false) {
-    start(save ? "Saving and checking the policy" : "Checking queue rules", async options => {
-      setRun(undefined);
+    start(save ? "Saving and checking the policy" : exportResult ? "Rechecking and preparing export" : "Checking queue rules", async options => {
+      if (!exportResult) setRun(undefined);
       let current = next;
+      let mode = workspace?.mode;
       if (save) {
         const saved = await client.save(next);
         const refreshed = await client.load(saved.domain.issueType.id);
         setWorkspace(refreshed);
+        mode = refreshed.mode;
         current = refreshed.policy;
         if (fingerprint(current) !== fingerprint(saved)) {
           throw new Error("The policy or source changed after saving. Reload the project to review the current version.");
         }
       }
-      change(current);
+      const previousRun = run;
+      if (!exportResult) change(current);
       const result = await client.check(current, options);
-      const linked = exportResult && run ? run.states.filter(item => item.fixtureId) : [];
+      const linked = exportResult && previousRun ? previousRun.states.filter(item => item.fixtureId) : [];
       if (linked.length) {
-        const { referencedLabels, representsCase } = await import("../../../packages/engine");
+        const { referencedLabels } = await import("../../../packages/engine");
+        options.signal.throwIfAborted();
         const labels = referencedLabels(current);
         const states = new Map(result.states.map(item => [fingerprint(item.fields), item]));
         for (let i = 0; i < linked.length; i += 50) {
@@ -149,18 +166,24 @@ export function App() {
         }
         result.witnesses = result.states.filter(item => item.violations.length);
       }
+      if (exportResult) setPolicy(current);
       setRun(result);
       show("Workbench");
-      if (exportResult) download("queuelab-check", { mode: workspace?.mode, policy: current, run: result });
+      if (exportResult) download("queuelab-check", { mode, policy: current, run: result });
       if (save) setMessage(synthetic ? "Policy saved in this browser tab." : "Shared QueueLab policy saved.");
     }, save ? "write" : undefined);
   }
 
-  function updateFixtures(fixtures: Fixture[]) {
-    setWorkspace(previous => previous && { ...previous, fixtures });
-    const deleted = fixtures.filter(f => f.status === "DELETED").map(f => f.issueId);
-    if (run && (run.states.some(s => s.fixtureId && deleted.includes(s.fixtureId))
-      || policy?.regressions.some(r => deleted.includes(r.issueId)))) {
+  function updateFixtures(updater: Fixture[] | ((previous: Fixture[]) => Fixture[])) {
+    let nextFixtures: Fixture[] = [];
+    setWorkspace(previous => {
+      if (!previous) return previous;
+      nextFixtures = typeof updater === "function" ? updater(previous.fixtures) : updater;
+      return { ...previous, fixtures: nextFixtures };
+    });
+    const deleted = new Set(nextFixtures.filter(f => f.status === "DELETED").map(f => f.issueId));
+    if (deleted.size && run && (run.states.some(s => s.fixtureId && deleted.has(s.fixtureId))
+      || policy?.regressions.some(r => deleted.has(r.issueId)))) {
       setRun(undefined);
       setCaseItem(undefined);
     }
@@ -302,7 +325,7 @@ export function App() {
         </div>
       </Dialog>}
       {busy && <div className="loading">
-        <div className="panel row wrap" role="status">
+        <div className="panel row wrap" role="status" tabIndex={-1}>
           <LoaderCircle className="spinner" size={18} />{busy.title} {busy.progress}
           {busy.mode !== "write" && <button autoFocus onClick={() => controller.current?.abort()}>
             {busy.mode === "batch" ? "Stop after this issue" : "Cancel"}

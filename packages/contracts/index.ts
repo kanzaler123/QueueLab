@@ -11,12 +11,14 @@ export function fingerprint(value: unknown): string {
 }
 
 export type Option = { id: string; name: string };
+export type StatusCategory = { id: string; key: string; name: string };
+export type StatusOption = Option & { category?: StatusCategory };
 export type SelectField = Option & { options: Option[] };
 export type Domain = {
   project: Option & { key: string };
   issueType: Option;
   issueTypes?: Option[];
-  statuses?: Option[];
+  statuses?: StatusOption[];
   selects?: SelectField[];
   priorities: Option[];
   includeEmptyPriority: boolean;
@@ -84,6 +86,8 @@ export type Model = {
   complete: boolean;
   exploredStates: number;
   totalStates: number;
+  compressed?: boolean;
+  concreteStates?: number;
   assumptions: string[];
   unsupported: string[];
 };
@@ -95,6 +99,8 @@ export type Analysis = {
 };
 export type EngineOptions = {
   maxStates?: number;
+  maxOutsideScope?: number;
+  compress?: "auto" | "always" | "never";
   signal?: AbortSignal;
   onProgress?: (explored: number, total: number) => void;
 };
@@ -104,6 +110,7 @@ export type Comparison = {
   added: Fields[];
   removed: Fields[];
   outsideScope: Fields[];
+  outsideScopeCount?: number;
   newFailures: Witness[];
   resolved: Witness[];
   safe: boolean;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { route, type Route } from "@forge/api";
-import type { Fields, Issue, Option, Queue, SelectField } from "../contracts";
-import { complete, JiraError, JiraHttp, numeric, valid, wait } from "./http";
+import type { Fields, Issue, Option, Queue, SelectField, StatusOption } from "../contracts";
+import { complete, JiraError, JiraHttp, mapConcurrent, numeric, valid, wait } from "./http";
 
 export { JiraError };
 export type JiraIssue = Issue;
@@ -134,7 +134,7 @@ export class JiraClient extends JiraHttp {
     }
   }
 
-  async importProject(projectId: string): Promise<JiraProject> {
+  async importProject(projectId: string, options: { includeQueues?: boolean } = {}): Promise<JiraProject> {
     const permissions = await this.permissions(projectId);
     if (!permissions.browse) throw new JiraError("DENIED", "Browse Projects permission required.");
     const desks = await this.servicePages(
@@ -146,13 +146,17 @@ export class JiraClient extends JiraHttp {
     complete(candidates.length === 1);
     const { id: serviceDeskId, projectKey, projectName } = candidates[0];
     complete(hasText(projectKey) && hasText(projectName));
+    if (options.includeQueues === false) {
+      return { projectId, serviceDeskId, projectKey, projectName, permissions, queues: [] };
+    }
     const queues = await this.servicePages(
       start => route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/queue?start=${start}&limit=50`,
       (q: NativeQueue): Queue => ({ ...option(q), kind: "native", role: "observer", jql: q.jql }),
     );
-    for (const queue of queues) {
-      if (!hasText(queue.jql)) queue.jql = (await this.queue(serviceDeskId, queue.id)).jql;
-    }
+    const missing = queues.filter(queue => !hasText(queue.jql));
+    await mapConcurrent(missing, 4, async queue => {
+      queue.jql = (await this.queue(serviceDeskId, queue.id)).jql;
+    });
     return { projectId, serviceDeskId, projectKey, projectName, permissions, queues };
   }
 
@@ -162,7 +166,7 @@ export class JiraClient extends JiraHttp {
     return queue;
   }
 
-  async queueMembership(serviceDeskId: string, queue: Queue, issueIds: string[]): Promise<string[]> {
+  async queueMembership(serviceDeskId: string, queue: Queue, issueIds: string[], maxPages = 20): Promise<string[]> {
     valid(numeric(serviceDeskId) && queue.kind === "native" && numeric(queue.id)
       && issueIds.length > 0 && issueIds.every(numeric), "A native queue and issue IDs are required.");
     const verify = async () => {
@@ -172,21 +176,45 @@ export class JiraClient extends JiraHttp {
       }
     };
     await verify();
-    const ids = await this.servicePages(
-      start => route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/queue/${queue.id}/issue?start=${start}&limit=50`,
-      item => item.id,
-    );
+    const seen = new Set<string>();
+    const remaining = new Set(issueIds);
+    let start = 0;
+    for (let pages = 0; ; pages++) {
+      const page = await this.request<ServicePage<{ id: string }>>(
+        route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/queue/${queue.id}/issue?start=${start}&limit=50`,
+      );
+      complete(page.start === start && Array.isArray(page.values)
+        && page.size === page.values.length && typeof page.isLastPage === "boolean"
+        && (page.isLastPage || page.size > 0));
+      for (const item of page.values) {
+        complete(numeric(item?.id) && !seen.has(item.id));
+        seen.add(item.id);
+        remaining.delete(item.id);
+      }
+      start += page.size;
+      if (page.isLastPage || remaining.size === 0) break;
+      if (pages + 1 >= maxPages) {
+        throw new JiraError("PARTIAL", `Native queue "${queue.name}" exceeded ${maxPages * 50}-issue scan limit. Narrow the queue or verify via JQL.`);
+      }
+    }
     await verify();
-    const visible = new Set(ids);
-    return issueIds.filter(id => visible.has(id));
+    return issueIds.filter(id => seen.has(id));
   }
 
-  async issueTypes(projectId: string): Promise<(Option & { statuses?: Option[] })[]> {
+  async issueTypes(projectId: string): Promise<(Option & { statuses?: StatusOption[] })[]> {
     valid(numeric(projectId), "Invalid project ID.");
-    const types = await this.request<(Option & { statuses: Option[] })[]>(route`/rest/api/3/project/${projectId}/statuses`);
+    type RawStatus = Option & { statusCategory?: { id?: number | string; key?: string; name?: string } };
+    const types = await this.request<(Option & { statuses: RawStatus[] })[]>(route`/rest/api/3/project/${projectId}/statuses`);
     complete(Array.isArray(types) && types.length > 0);
     return types.map(type => {
-      const statuses = Array.isArray(type.statuses) ? type.statuses.map(option) : [];
+      const statuses: StatusOption[] = Array.isArray(type.statuses) ? type.statuses.map(raw => {
+        const base = option(raw);
+        const cat = raw.statusCategory;
+        const catId = cat?.id !== undefined ? String(cat.id) : "";
+        return cat && numeric(catId) && hasText(cat.key) && hasText(cat.name)
+          ? { ...base, category: { id: catId, key: cat.key, name: cat.name } }
+          : base;
+      }) : [];
       complete(new Set(statuses.map(s => s.id)).size === statuses.length);
       return statuses.length ? { ...option(type), statuses } : option(type);
     });
@@ -342,24 +370,31 @@ export class JiraClient extends JiraHttp {
     valid(issueIds.length > 0 && issueIds.every(numeric) && new Set(issueIds).size === issueIds.length
       && strings(jqls) && jqls.length > 0, "Queries and unique issue IDs are required.");
     const results = jqls.map((): JiraMatch => ({ matchedIssues: [], errors: [] }));
+    const tasks: { ids: number[]; j: number; batch: string[] }[] = [];
     for (let i = 0; i < issueIds.length; i += 50) {
       const ids = issueIds.slice(i, i + 50).map(Number);
       for (let j = 0; j < jqls.length; j += 10) {
-        const batch = jqls.slice(j, j + 10);
-        const { matches } = await this.request<{ matches: { matchedIssues: number[]; errors: string[] }[] }>(
-          route`/rest/api/3/jql/match`, { issueIds: ids, jqls: batch },
-        );
-        complete(Array.isArray(matches) && matches.length === batch.length);
-        matches.forEach((row, index) => {
-          complete(strings(row?.errors) && Array.isArray(row.matchedIssues)
-            && row.matchedIssues.every(id => ids.includes(id))
-            && new Set(row.matchedIssues).size === row.matchedIssues.length);
-          const target = results[j + index];
-          target.errors.push(...row.errors);
-          target.matchedIssues.push(...ids.filter(id => row.matchedIssues.includes(id)).map(String));
-        });
+        tasks.push({ ids, j, batch: jqls.slice(j, j + 10) });
       }
     }
+    const responses = await mapConcurrent(tasks, 4, async ({ ids, batch }) => {
+      const { matches } = await this.request<{ matches: { matchedIssues: number[]; errors: string[] }[] }>(
+        route`/rest/api/3/jql/match`, { issueIds: ids, jqls: batch },
+      );
+      complete(Array.isArray(matches) && matches.length === batch.length);
+      return matches;
+    });
+    responses.forEach((matches, taskIdx) => {
+      const { ids, j } = tasks[taskIdx];
+      matches.forEach((row, index) => {
+        complete(strings(row?.errors) && Array.isArray(row.matchedIssues)
+          && row.matchedIssues.every(id => ids.includes(id))
+          && new Set(row.matchedIssues).size === row.matchedIssues.length);
+        const target = results[j + index];
+        target.errors.push(...row.errors);
+        target.matchedIssues.push(...ids.filter(id => row.matchedIssues.includes(id)).map(String));
+      });
+    });
     for (const result of results) {
       if (result.errors.length) {
         result.errors = [...new Set(result.errors)];
@@ -412,13 +447,15 @@ export class JiraClient extends JiraHttp {
     return issue.key;
   }
 
-  async createFixture(input: FixtureInput, actorAccountId: string, ledger: FixtureLedger): Promise<FixtureRecord> {
+  async createFixture(
+    input: FixtureInput, actorAccountId: string, ledger: FixtureLedger, knownPermissions?: JiraPermissions,
+  ): Promise<FixtureRecord> {
     const { projectId, issueTypeId, priorityId, labels, runId, index } = input;
     fixtureKey(projectId, runId, index, actorAccountId);
     valid(numeric(issueTypeId) && numeric(priorityId) && strings(labels)
       && labels.every(label => !/\s/.test(label)) && new Set(labels).size === labels.length,
       "Invalid issue type, priority or labels.");
-    const perms = await this.permissions(projectId);
+    const perms = knownPermissions ?? await this.permissions(projectId);
     if (!perms.browse || !perms.create || !perms.delete) {
       throw new JiraError("DENIED", "Browse Projects, Create Issues and Delete Issues permissions required.");
     }
@@ -462,11 +499,12 @@ export class JiraClient extends JiraHttp {
 
   async cleanupFixture(
     projectId: string, runId: string, index: number, actorAccountId: string, ledger: FixtureLedger,
+    knownPermissions?: JiraPermissions,
   ): Promise<FixtureRecord> {
     const record = await this.registration(projectId, runId, index, actorAccountId, ledger);
     if (record.status === "DELETED") return record;
     valid(record.status === "CREATED" && record.issueId, "Resolve this reservation before cleanup.");
-    const perms = await this.permissions(projectId);
+    const perms = knownPermissions ?? await this.permissions(projectId);
     if (!perms.browse || !perms.delete) {
       throw new JiraError("DENIED", "Browse Projects and Delete Issues permissions required.");
     }

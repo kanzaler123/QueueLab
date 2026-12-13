@@ -55,7 +55,7 @@ async function candidate(input: Input, context: Invocation, differences: boolean
   return { ...verdict, changes: {
     previousModel: before.model.status, previousFailures: before.witnesses.length,
     resolved: result.resolved.length, newFailures: result.newFailures.length,
-    added: result.added.length, removed: result.removed.length, outsideScope: result.outsideScope.length,
+    added: result.added.length, removed: result.removed.length, outsideScope: result.outsideScopeCount ?? result.outsideScope.length,
     addedIssueIds: result.addedIssueIds, removedIssueIds: result.removedIssueIds,
   } };
 }

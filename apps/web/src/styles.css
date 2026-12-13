@@ -41,14 +41,15 @@ button {
 button svg, .badge svg, h2 svg { width: 16px; height: 16px; }
 button:hover:not(:disabled) { background-color: var(--ds-background-neutral-hovered, #eef2f7); }
 button:disabled { opacity: .52; cursor: not-allowed; }
-button.primary { background: var(--brand); border-color: var(--brand); color: white; }
+button.primary { background: var(--brand); border-color: var(--brand); color: var(--ds-text-inverse, #fff); }
 button.primary:hover:not(:disabled) { background: var(--ds-background-brand-bold-hovered, #064eb9); }
-button.destructive { background: var(--ds-background-danger-bold, #be271d); color: white; border-color: transparent; }
-button.destructive:hover:not(:disabled) { background: #952118; }
+button.destructive { background: var(--ds-background-danger-bold, #be271d); color: var(--ds-text-inverse, #fff); border-color: transparent; }
+button.destructive:hover:not(:disabled) { background: var(--ds-background-danger-bold-hovered, #952118); }
 button.icon, button.subtle { background: transparent; border-color: transparent; color: var(--muted); }
 button.icon { min-width: 34px; padding: 6px; }
 button.subtle { padding-inline: 8px; }
-button.remove:hover:not(:disabled) { color: #ac2218; background: #ffefec; }
+button.remove:hover:not(:disabled) { color: var(--ds-text-danger, #ac2218); background: var(--ds-background-danger, #ffefec); }
+button.copy-inline { min-height: 26px; min-width: 26px; padding: 3px; }
 :focus-visible { outline: 2px solid var(--ds-border-focused, #1965d9); outline-offset: 2px; }
 input, select, textarea { font-weight: 400; min-width: 0; }
 textarea, code, .code { font: 13px/1.6 "Cascadia Mono", Consolas, monospace; }
@@ -78,8 +79,8 @@ input.grow { flex-basis: 200px; }
 .end { justify-content: flex-end; }
 .wrap { flex-wrap: wrap; }
 .muted { color: var(--muted); font-size: 13px; font-weight: 400; }
-.good { color: #12775a; }
-.uncertain { color: #935f00; }
+.good { color: var(--ds-text-success, #12775a); }
+.uncertain { color: var(--ds-text-warning, #935f00); }
 .neutral { --bg: var(--ds-background-neutral, #edf0f5); --fg: var(--muted); }
 .danger { --bg: var(--ds-background-danger, #fff0ed); --fg: var(--ds-text-danger, #b5271a); }
 .warning { --bg: var(--ds-background-warning, #fff4d6); --fg: var(--ds-text-warning, #855200); }
@@ -159,8 +160,21 @@ thead, tbody, tr { border: 0; }
 .matrix .axis { font-size: 12px; font-weight: 400; }
 .axis svg { vertical-align: middle; margin: 0 1px 2px; }
 .labels { display: flex; flex-wrap: wrap; gap: 5px; }
-.label-tag { background: #f0edff; color: #5d42b3; padding: 3px 7px; border-radius: 4px; font-size: 12px; font-weight: 600; }
-.label-tag.other { background: #edf0f6; color: #506179; }
+.label-tag { background: var(--ds-background-discovery, #f0edff); color: var(--ds-text-discovery, #5d42b3); padding: 3px 7px; border-radius: 4px; font-size: 12px; font-weight: 600; }
+.label-tag.other { background: var(--ds-background-neutral, #edf0f6); color: var(--ds-text-subtle, #506179); }
+.matrix-filter { min-height: 30px; padding: 4px 9px; font-size: 12px; width: 190px; }
+.page-jump { min-height: 32px; padding: 4px 8px; font-size: 13px; }
+.jql-hint { color: var(--ds-text-warning, #855200); font-size: 12px; font-weight: 400; margin-top: 2px; }
+.jql-diff {
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font: 13px/1.7 "Cascadia Mono", Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+.jql-diff ins { background: var(--ds-background-success, #e1f7ee); color: var(--ds-text-success, #11684d); text-decoration: none; padding: 1px 3px; border-radius: 3px; }
+.jql-diff del { background: var(--ds-background-danger, #fff0ed); color: var(--ds-text-danger, #b5271a); text-decoration: line-through; padding: 1px 3px; border-radius: 3px; }
 .cell { min-height: 48px; width: 100%; border-color: transparent; font-size: 13px; }
 .cell:hover:not(:disabled) { background-color: var(--bg); border-color: currentColor; }
 .cell[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--brand); }
@@ -209,7 +223,7 @@ dialog {
   width: min(490px, 92vw);
 }
 dialog[open] { display: flex; flex-direction: column; gap: 16px; }
-dialog::backdrop, .loading { background: #16264255; }
+dialog::backdrop, .loading { background: var(--ds-blanket, #16264255); }
 .loading { position: fixed; inset: 0; display: grid; place-items: center; z-index: 5; padding: 20px; }
 .spinner { animation: rotate .9s linear infinite; }
 @keyframes rotate { to { transform: rotate(360deg); } }

@@ -1,5 +1,7 @@
+import { useEffect, useRef, useState } from "react";
 import { Plus, Save, Play, Trash2 } from "lucide-react";
-import type { Policy, Queue, Workspace } from "../../../packages/contracts";
+import type { Domain, Policy, Queue, Workspace } from "../../../packages/contracts";
+import type { CompiledQuery } from "../../../packages/engine";
 import { Badge, Notice } from "./ui";
 
 type Props = {
@@ -12,6 +14,30 @@ type Props = {
   dirty: boolean;
   note: string;
 };
+
+type CompileFn = (jql: string, domain: Domain) => CompiledQuery;
+
+function useJqlHint(jql: string, domain: Domain, compiler?: CompileFn): string[] {
+  const [issues, setIssues] = useState<string[]>([]);
+  useEffect(() => {
+    const trimmed = jql.trim();
+    if (!trimmed || !compiler) {
+      setIssues([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setIssues(compiler(trimmed, domain).unsupported);
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [jql, domain, compiler]);
+  return issues;
+}
+
+function JqlHint({ jql, domain, compiler }: { jql: string; domain: Domain; compiler?: CompileFn }) {
+  const issues = useJqlHint(jql, domain, compiler);
+  if (!issues.length) return null;
+  return <p className="jql-hint" role="status">{issues[0]}</p>;
+}
 
 function Membership({ queues, queueId, expected, change, remove }: {
   queues: Queue[];
@@ -39,6 +65,26 @@ function Membership({ queues, queueId, expected, change, remove }: {
 
 export function PolicyEditor({ workspace, policy, change, submit, loadType, discard, dirty, note }: Props) {
   const { queues, exclusive, targets, regressions, domain } = policy;
+  const [compiler, setCompiler] = useState<CompileFn>();
+  const keyMap = useRef(new WeakMap<object, string>());
+  const keySeq = useRef(0);
+  const stableKey = (item: object) => {
+    let id = keyMap.current.get(item);
+    if (!id) {
+      id = `row-${++keySeq.current}`;
+      keyMap.current.set(item, id);
+    }
+    return id;
+  };
+
+  useEffect(() => {
+    let active = true;
+    import("../../../packages/engine").then(mod => {
+      if (active) setCompiler(() => mod.compile);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
   const update = (values: Partial<Policy>) => change({ ...policy, ...values });
   const editQueue = (id: string, values: Partial<Queue>) =>
     update({ queues: queues.map(queue => queue.id === id ? { ...queue, ...values } : queue) });
@@ -68,6 +114,7 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
         </div>
         <label>In-scope requests (JQL)
           <textarea required rows={2} value={policy.scope} onChange={event => update({ scope: event.target.value })} />
+          <JqlHint jql={policy.scope} domain={domain} compiler={compiler} />
         </label>
         <details>
           <summary>Model inputs for {domain.project.key}</summary>
@@ -100,6 +147,7 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
         <p className="muted">Business queues count toward coverage. Fallback queues keep requests visible. Observers can overlap freely unless you set a restriction.</p>
         {queues.map((queue, index) => {
           const used = [...targets, ...regressions].some(t => t.queueId === queue.id) || exclusive.some(g => g.includes(queue.id));
+          const displayName = queue.name || `Queue ${index + 1}`;
           return <div className="queue-edit" key={queue.id}>
             <div className="row wrap">
               <Badge tone={queue.kind === "draft" ? "info" : "neutral"}>{queue.kind === "draft" ? "Draft" : "Jira"}</Badge>
@@ -107,19 +155,21 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
                 ? <input className="grow" aria-label={`Queue ${index + 1} name`} placeholder="Queue name" value={queue.name}
                     required onChange={event => editQueue(queue.id, { name: event.target.value })} />
                 : <strong className="grow">{queue.name}</strong>}
-              <select aria-label={`Role for ${queue.name}`} value={queue.role}
+              <select aria-label={`Role for ${displayName}`} value={queue.role}
                 onChange={event => editQueue(queue.id, { role: event.target.value as Queue["role"] })}>
                 <option value="business">Business</option>
                 <option value="fallback">Fallback</option>
                 <option value="observer">Observer</option>
               </select>
-              <button className="icon remove" type="button" disabled={used} aria-label={`Remove ${queue.name} from policy`}
+              <button className="icon remove" type="button" disabled={used} aria-label={`Remove ${displayName} from policy`}
                 title={used ? "Remove linked expectations or restrictions first" : "Remove from this policy only"}
                 onClick={() => update({ queues: queues.filter(q => q.id !== queue.id) })}><Trash2 /></button>
             </div>
-            {queue.kind === "draft" ? <textarea required rows={2} aria-label={`JQL for ${queue.name}`} value={queue.jql}
-              placeholder="Queue JQL" onChange={event => editQueue(queue.id, { jql: event.target.value })} />
-              : <code>{queue.jql || "JQL unavailable"}</code>}
+            {queue.kind === "draft" ? <>
+              <textarea required rows={2} aria-label={`JQL for ${displayName}`} value={queue.jql}
+                placeholder="Queue JQL" onChange={event => editQueue(queue.id, { jql: event.target.value })} />
+              <JqlHint jql={queue.jql} domain={domain} compiler={compiler} />
+            </> : <code>{queue.jql || "JQL unavailable"}</code>}
           </div>;
         })}
       </section>
@@ -134,11 +184,11 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
           <button type="button" onClick={() => update({ exclusive: [...exclusive, []] })}><Plus />Add group</button>
         </div>
         <p className="muted">Overlap is allowed by default. A request can match at most one queue in each group.</p>
-        {exclusive.map((group, i) => <div key={i} className="row wrap queue-edit">
+        {exclusive.map((group, i) => <div key={stableKey(group)} className="row wrap queue-edit">
           {queues.map(q => <label className="check" key={q.id}>
             <input type="checkbox" checked={group.includes(q.id)}
               onChange={event => update({ exclusive: exclusive.map((g, j) => j !== i ? g :
-                event.target.checked ? [...g, q.id] : g.filter(id => id !== q.id)) })} />{q.name}
+                event.target.checked ? [...g, q.id] : g.filter(id => id !== q.id)) })} />{q.name || "Untitled queue"}
           </label>)}
           <button type="button" className="icon remove" aria-label="Remove group"
             onClick={() => update({ exclusive: exclusive.filter((_, j) => j !== i) })}><Trash2 /></button>
@@ -153,12 +203,15 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
           </button>
         </div>
         <p className="muted">Choose the queue that must include or exclude each subset of in-scope requests.</p>
-        {targets.map((target, i) => <div className="row wrap" key={i}>
-          <input className="grow code" required aria-label="When JQL" placeholder="When JQL" value={target.when}
-            onChange={event => update({ targets: targets.map((t, j) => i === j ? { ...t, when: event.target.value } : t) })} />
-          <Membership queues={queues} {...target}
-            change={(queueId, expected) => update({ targets: targets.map((t, j) => i === j ? { ...t, queueId, expected } : t) })}
-            remove={() => update({ targets: targets.filter((_, j) => i !== j) })} />
+        {targets.map((target, i) => <div className="stack" key={stableKey(target)}>
+          <div className="row wrap">
+            <input className="grow code" required aria-label="When JQL" placeholder="When JQL" value={target.when}
+              onChange={event => update({ targets: targets.map((t, j) => i === j ? { ...t, when: event.target.value } : t) })} />
+            <Membership queues={queues} {...target}
+              change={(queueId, expected) => update({ targets: targets.map((t, j) => i === j ? { ...t, queueId, expected } : t) })}
+              remove={() => update({ targets: targets.filter((_, j) => i !== j) })} />
+          </div>
+          <JqlHint jql={target.when} domain={domain} compiler={compiler} />
         </div>)}
         <div className="row between wrap">
           <h3>Regression issues</h3>
@@ -168,8 +221,8 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
         </div>
         <p className="muted">{workspace.mode === "jira" ? "Use the numeric ID of a Jira issue you can read in this project."
           : "Synthetic samples only. 9001 has High priority and the VIP label. 9002 has Normal priority and no labels."}</p>
-        {regressions.map((regression, i) => <div className="row wrap" key={i}>
-          <input required className="grow" pattern="[0-9]+" aria-label="Issue ID" placeholder="Issue ID" value={regression.issueId}
+        {regressions.map((regression, i) => <div className="row wrap" key={stableKey(regression)}>
+          <input required className="grow" pattern="[1-9][0-9]*" aria-label="Issue ID" placeholder="Issue ID" value={regression.issueId}
             onChange={event => update({ regressions: regressions.map((r, j) => i === j ? { ...r, issueId: event.target.value } : r) })} />
           <Membership queues={queues} {...regression}
             change={(queueId, expected) => update({ regressions: regressions.map((r, j) => i === j ? { ...r, queueId, expected } : r) })}

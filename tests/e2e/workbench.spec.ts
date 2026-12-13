@@ -80,3 +80,24 @@ test("an OTHER expectation excludes labels referenced only outside the scope", a
   await page.getByRole("button", { name: "Check without saving" }).click();
   await expect(page.getByRole("button", { name: /High priority, vip labels, Pass/i })).toBeVisible();
 });
+
+test("shows inline JQL hints, token diffs, copyable evidence, and supports NOT / IS NULL", async ({ page }) => {
+  await page.getByText("Check evidence & scope").click();
+  await expect(page.getByRole("button", { name: "Copy policy ID" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy policy fingerprint" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Policy", exact: true }).click();
+  await page.getByLabel("JQL for General support").fill("assignee = currentUser()");
+  await expect(page.getByText("assignee is outside the model.")).toBeVisible();
+
+  await page.getByLabel("JQL for General support").fill('project = 100 AND issuetype = 101 AND (priority != 1 OR NOT (labels = "VIP") OR labels IS NULL)');
+  await expect(page.getByText("assignee is outside the model.")).toHaveCount(0);
+  await page.getByRole("button", { name: "Check without saving" }).click();
+  await expect(page.getByText("8 of 8 in-scope cases passed the model check.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  await page.getByLabel("Queue to change").selectOption({ label: "General support · business" });
+  const textarea = page.getByLabel("Candidate JQL");
+  await textarea.fill((await textarea.inputValue()) + " ORDER BY created DESC");
+  await expect(page.getByLabel("JQL token differences")).toBeVisible();
+});

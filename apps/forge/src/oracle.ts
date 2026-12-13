@@ -1,7 +1,7 @@
 import { fingerprint, type Fields, type FixtureCase, type Issue, type OracleReport, type Policy } from "../../../packages/contracts";
 import { projectScope } from "../../../packages/contracts/template";
 import { engineVersion } from "../../../packages/contracts/run";
-import { check, evaluate, referencedLabels, referencedSelects } from "../../../packages/engine";
+import { check, compile, referencedLabels, referencedSelects } from "../../../packages/engine";
 import type { JiraClient, JiraMatch } from "../../../packages/jira";
 
 const quoted = (s: string) => JSON.stringify(s);
@@ -84,16 +84,18 @@ export function sameCase(expected: FixtureCase, actual: Fields): boolean {
 }
 
 export function matrix(policy: Policy, issues: Issue[], matches: JiraMatch[], pending: boolean,
-  diagnostics: string[] = []): OracleReport {
-  const queries = queriesFor(policy, issues);
+  diagnostics: string[] = [], precomputedQueries?: ReturnType<typeof queriesFor>): OracleReport {
+  const queries = precomputedQueries ?? queriesFor(policy, issues);
   if (!issues.length || matches.length !== queries.length) throw new Error("Incomplete Jira matrix.");
   let differences = 0;
   let unknown = 0;
   const rows = queries.map((query, i) => {
     const { matchedIssues, errors } = matches[i];
+    const compiled = compile(query.jql, policy.domain);
+    const matched = new Set(matchedIssues);
     const cells = issues.map(({ id, fields }) => {
-      const { match: local, reasons } = evaluate(query.jql, fields, policy.domain);
-      const jira = pending || errors.length ? "unknown" as const : matchedIssues.includes(id);
+      const { match: local, reasons } = compiled.test(fields);
+      const jira = pending || errors.length ? "unknown" as const : matched.has(id);
       if (local === "unknown" || jira === "unknown") unknown++;
       else if (local !== jira) differences++;
       return { issueId: id, local, jira, reasons };
@@ -124,7 +126,8 @@ export async function runOracle(jira: JiraClient, policy: Policy, ids: string[],
     if (intended && !sameCase(intended, fields)) diagnostics.push(`Issue ${id} differs from the requested fields. Check automation and defaults.`);
     if (fields.priorityId === undefined || !fields.labels) diagnostics.push(`Issue ${id} is missing fields.`);
   }
-  const queries = queriesFor(policy, issues).map(row => row.jql);
+  const queryRows = queriesFor(policy, issues);
+  const queries = queryRows.map(row => row.jql);
   const { status, matches } = await jira.stableMatch(projectId, ids, queries);
   if (status === "STABLE") {
     for (const [i, queue] of policy.queues.entries()) {
@@ -139,5 +142,5 @@ export async function runOracle(jira: JiraClient, policy: Policy, ids: string[],
   }
   const changed = fingerprint(issues) !== fingerprint(await jira.issues(projectId, ids, selects));
   if (changed) diagnostics.push("Issue fields changed during comparison. Rerun after indexing.");
-  return matrix(policy, issues, matches, status !== "STABLE" || changed, diagnostics);
+  return matrix(policy, issues, matches, status !== "STABLE" || changed, diagnostics, queryRows);
 }
