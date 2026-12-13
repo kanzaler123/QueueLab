@@ -64,8 +64,9 @@ test("handles a failed Jira handshake and continues past a missing receipt in a 
       const fixtures = [1, 2].map(i => ({ runId: "mock", index: i, issueId: String(i), issueTypeId: "101",
         key: "TEST-" + i, status: "CREATED" }));
       export function load() {
-        if (!sessionStorage.getItem("handshake")) {
-          sessionStorage.setItem("handshake", "retry");
+        const attempts = Number(sessionStorage.getItem("handshake"));
+        if (attempts < 2) {
+          sessionStorage.setItem("handshake", String(attempts + 1));
           throw new Error("Failed to establish ready state with product");
         }
         return { ...preview.load(), mode: "jira", fixtures: structuredClone(fixtures) };
@@ -83,6 +84,7 @@ test("handles a failed Jira handshake and continues past a missing receipt in a 
     `,
   }));
   await page.reload();
+  await page.waitForFunction(() => sessionStorage.getItem("handshake") === "2");
   await expect(page.getByText(/refresh the entire Jira tab/)).toBeVisible();
   await page.getByRole("button", { name: "Reload QueueLab" }).click();
   await page.getByRole("button", { name: "Jira checks" }).click();

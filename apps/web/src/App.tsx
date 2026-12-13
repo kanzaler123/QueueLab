@@ -105,6 +105,19 @@ export function App() {
 
   useEffect(() => { load(); }, []);
 
+  useEffect(() => {
+    const key = "queuelab:bridge-retry";
+    try {
+      if (workspace) sessionStorage.removeItem(key);
+      else if (bridgeFailed && !sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, "1");
+        window.location.reload();
+      }
+    } catch {
+      return;
+    }
+  }, [bridgeFailed, workspace]);
+
   function recheck(current: Policy, queueId: string, jql: string) {
     start("Reloading the Jira queue and checking the policy", async options => {
       const data = await client.load(current.domain.issueType.id);
@@ -263,7 +276,7 @@ export function App() {
         </header>
         <main className="container stack">
           {error && <Notice tone="danger">{bridgeFailed
-            ? "QueueLab could not connect to Jira. Reload QueueLab below. If this message returns, refresh the entire Jira tab in your browser."
+            ? "QueueLab could not connect to Jira. Reload QueueLab below. If this message returns, refresh the entire Jira tab or open a Jira queue and select QueueLab again."
             : error}</Notice>}
           {message && page !== "Policy" && <Notice tone="info">{message}</Notice>}
           {workspace && policy ? <>
