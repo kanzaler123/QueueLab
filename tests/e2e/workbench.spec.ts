@@ -56,6 +56,20 @@ test("keeps the candidate but invalidates evidence when adding a regression issu
   await expect(page.getByText("Impact on the model")).toBeVisible();
 });
 
+test("lets Jira receive the iframe load event before the workbench starts", async ({ page }) => {
+  await page.route("**/src/main.tsx*", route => route.fulfill({
+    contentType: "application/javascript",
+    body: 'document.getElementById("root").textContent = window.frameElement.dataset.loaded || "too early";',
+  }));
+  await page.evaluate(() => {
+    const frame = document.createElement("iframe");
+    frame.onload = () => { frame.dataset.loaded = "ready"; };
+    frame.src = "/";
+    document.body.append(frame);
+  });
+  await expect(page.frameLocator("iframe").locator("#root")).toHaveText("ready");
+});
+
 test("handles a failed Jira handshake and continues past a missing receipt in a simulated batch", async ({ page }) => {
   await page.route("**/packages/client/index.ts*", route => route.fulfill({
     contentType: "application/javascript",
