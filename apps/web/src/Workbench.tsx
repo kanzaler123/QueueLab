@@ -28,14 +28,15 @@ function verdict(item: Witness, complete: boolean) {
   return { tone: "success", icon: Check, label: "Pass" };
 }
 
-function Summary({ run, synthetic }: Pick<Props, "run" | "synthetic">) {
+function Summary({ run, synthetic, noIssues }: Pick<Props, "run" | "synthetic"> & { noIssues: boolean }) {
   const { model, history, witnesses, states } = run;
   const failing = witnesses.length;
   const complete = model.complete && model.status !== "UNKNOWN" && run.validity === "CURRENT";
   const historyComplete = history.status === "COMPLETE_FOR_SCOPE" && run.validity === "CURRENT";
   const onlyCoverage = failing > 0 && witnesses.every(w => w.violations.every(v => v.kind === "coverage"));
   const disagreement = run.jiraStatus === "JIRA_DISAGREES";
-  const partial = !historyComplete || run.jiraStatus === "PENDING_INDEX";
+  const partial = !historyComplete || run.jiraStatus === "PENDING_INDEX"
+    || (!synthetic && !noIssues && run.jiraStatus === "NOT_CHECKED");
   const failed = disagreement || failing > 0 || history.expectationFailures.length > 0;
   const TitleIcon = failed ? ShieldAlert : !complete || partial ? CircleHelp : CheckCircle2;
   const title = disagreement ? "Model and Jira results differ" : !complete ? "Model check incomplete"
@@ -44,7 +45,7 @@ function Summary({ run, synthetic }: Pick<Props, "run" | "synthetic">) {
     : `${failing} ${failing === 1 ? "case" : "cases"} ${onlyCoverage
       ? failing === 1 ? "misses all business queues" : "miss all business queues"
       : failing === 1 ? "violates the policy" : "violate the policy"}`;
-  const sampleState = !historyComplete ? "Incomplete" : history.expectationFailures.length ? "Failed"
+  const sampleState = history.expectationFailures.length ? "Failed" : partial ? "Incomplete"
     : history.observedIssueCount ? "Passed" : "No samples";
 
   return (
@@ -57,17 +58,17 @@ function Summary({ run, synthetic }: Pick<Props, "run" | "synthetic">) {
             : `${model.exploredStates} states checked so far. ${failing} known failures.`}</p>
         </div>
       </div>
-      <div className="summary-detail">
+      {!noIssues && <div className="summary-detail">
         <span className="muted">{synthetic ? "Synthetic samples" : "Visible regressions"}</span>
         <div className="row"><strong>{history.observedIssueCount}</strong>
-          <Badge tone={!historyComplete || !history.observedIssueCount ? "neutral" : history.expectationFailures.length ? "danger" : "success"}>
+          <Badge tone={history.expectationFailures.length ? "danger" : partial ? "warning" : history.observedIssueCount ? "success" : "neutral"}>
             {sampleState}
           </Badge>
         </div>
-      </div>
+      </div>}
       <div className="summary-detail">
         <span className="muted">Jira regressions</span>
-        <div><JiraBadge status={run.jiraStatus} /></div>
+        <div>{noIssues ? <Badge>No issues selected</Badge> : synthetic ? <Badge>Not run</Badge> : <JiraBadge status={run.jiraStatus} />}</div>
       </div>
     </section>
   );
@@ -209,7 +210,7 @@ function CaseDetail({ selected, policy, synthetic, compare, verify, remember }: 
     <section className="panel stack case-detail">
       <div className="row between wrap">
         <h2>Case details</h2>
-        <JiraBadge status={selected.jiraStatus} />
+        {selected.jiraStatus === "NOT_CHECKED" ? <Badge>Model only</Badge> : <JiraBadge status={selected.jiraStatus} />}
       </div>
       <div className="row case-fields">
         <div><span className="muted">Priority</span><strong>{priorityName(policy.domain, selected.fields.priorityId)}</strong></div>
@@ -258,15 +259,20 @@ function CaseDetail({ selected, policy, synthetic, compare, verify, remember }: 
 export function Workbench(props: Props) {
   const { run, policy } = props;
   const { states, model, history } = run;
+  const noIssues = !props.synthetic && !policy.regressions.length && run.jiraStatus === "NOT_CHECKED"
+    && history.status === "COMPLETE_FOR_SCOPE" && !history.observedIssueCount;
+  const diagnostics = props.synthetic ? [] : run.diagnostics.filter(message =>
+    !noIssues || message !== "No real regression issues selected. Membership has not been verified.");
+  const warnings = [...model.unsupported, ...diagnostics];
   const [selected, select] = useState(() => props.initialCase ?? states.find(item => item.fixtureId) ?? states.find(item => item.violations.length) ?? states[0]);
   return (
     <div className="stack">
-      <Summary {...props} />
+      <Summary {...props} noIssues={noIssues} />
       {run.validity === "STALE" && <Notice tone="warning">This result is stale. Reload the project before comparing changes.</Notice>}
       {run.jiraStatus === "JIRA_DISAGREES" && <Notice tone="danger">Jira returned different membership results from the model. Review the regression issues.</Notice>}
       {run.jiraStatus === "PENDING_INDEX" && <Notice tone="warning">Jira is still indexing the issues. Check again when results stabilize.</Notice>}
-      {(model.unsupported.length > 0 || (!props.synthetic && run.diagnostics.length > 0)) && <Notice tone="warning">
-        {[...model.unsupported, ...(props.synthetic ? [] : run.diagnostics)].map((message, index) => <p key={index}>{message}</p>)}
+      {warnings.length > 0 && <Notice tone="warning">
+        {warnings.map((message, index) => <p key={index}>{message}</p>)}
       </Notice>}
       {history.expectationFailures.map((message, index) => <Notice key={index} tone="danger">{message}</Notice>)}
       {selected ? <div className="workbench">

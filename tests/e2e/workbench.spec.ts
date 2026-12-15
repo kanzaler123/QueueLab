@@ -11,7 +11,8 @@ test("checks a gap, compares a generated candidate and saves only the draft", as
   await page.getByRole("button", { name: "Failed 2" }).click();
   await page.getByRole("button", { name: "High priority, OTHER labels, Gap" }).click();
   await expect(page.getByText("Fallback only", { exact: true })).toBeVisible();
-  await expect(page.getByText("Jira unverified").first()).toBeVisible();
+  await expect(page.locator(".overview .badge.neutral")).toHaveText("Not run");
+  await expect(page.locator(".case-detail .badge.neutral").first()).toHaveText("Model only");
   await page.getByRole("button", { name: "Compare change" }).click();
   await page.getByLabel("Queue to change").selectOption({ label: "General support · business" });
   await page.getByRole("button", { name: "Suggest JQL" }).click();
