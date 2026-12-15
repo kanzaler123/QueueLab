@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { CandidateResult, FixturePlan, Policy, Workspace } from "../../packages/contracts";
+import type { CandidateResult, FixturePlan, ImpactScan, Policy, QueueLookup, Workspace } from "../../packages/contracts";
+import { compile } from "../../packages/engine";
 import { template } from "../../packages/contracts/template";
 import { checkCandidate, compareCandidate, getPolicy, handler } from "../../apps/forge/src/index";
 import { JiraClient, JiraError, type JiraProject } from "../../packages/jira";
@@ -89,6 +90,248 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     await expect(invoke("save", { policy: workspace.policy })).rejects.toThrow(/Native queue changed/);
     policy.domain.priorities.pop();
     await expect(invoke("save", { policy })).rejects.toThrow(/domain/);
+  });
+
+  it("finds the equal-count membership swap without registered IDs and reruns the repair", async () => {
+    const policy = await guided();
+    const [billing, urgent] = policy.queues;
+    billing.jql = "labels = billing";
+    urgent.jql = "labels = urgent";
+    policy.exclusive = [];
+    policy.targets = [];
+    const issues = [["billing"], ["billing", "urgent"], ["payments"], ["payments", "urgent"], []].map((labels, i) => ({
+      id: String(i + 1), key: `HD-${i + 1}`, fields: { projectId: "74", issueTypeId: "6", labels },
+    }));
+    const search = vi.spyOn(JiraClient.prototype, "search").mockResolvedValue(issues);
+    const stable = vi.spyOn(JiraClient.prototype, "stableMatch").mockImplementation(async (_, ids, queries) => {
+      expect(ids).toEqual(issues.map(issue => issue.id));
+      return { status: "STABLE", matches: queries.map(jql => ({
+        matchedIssues: issues.filter(issue => compile(jql, policy.domain).test(issue.fields).match === true).map(i => i.id),
+        errors: [],
+      })) };
+    });
+    const input = { policy, queueId: billing.id, jql: "labels = payments", createdWithinDays: 30 };
+    const result = await invoke<ImpactScan>("scan", input);
+    expect(search).toHaveBeenCalledWith("74", "6", 30);
+    expect(result.rows.map(r => r.outcome)).toEqual(["New gap", "Still covered", "Restored", "Still covered", "Existing gap"]);
+    expect(result.rows[0].after).toEqual(["draft-all"]);
+    expect(result.rows[3]).toMatchObject({ after: [billing.id, urgent.id, "draft-all"], violations: [] });
+    for (const side of ["before", "after"] as const) expect(result.rows.filter(r => r[side].includes(billing.id))).toHaveLength(2);
+    policy.exclusive = [[billing.id, urgent.id]];
+    const fixed = await invoke<ImpactScan>("scan", { ...input, jql: "labels IN (billing, payments)" });
+    expect(fixed.rows.filter(r => r.outcome === "New gap")).toHaveLength(0);
+    expect(fixed.rows.filter(r => r.outcome === "Existing gap")).toHaveLength(1);
+    expect(fixed.rows[3].violations).toHaveLength(1);
+    expect(storage.size).toBe(0);
+    search.mockResolvedValueOnce([]);
+    expect(await invoke("scan", input)).toMatchObject({ rows: [], diagnostics: [expect.stringMatching(/No visible/)] });
+    expect(stable).toHaveBeenCalledTimes(2);
+    vi.mocked(JiraClient.prototype.parse).mockImplementationOnce(async queries => queries.map((_, i) => i === 1 ? ["invalid"] : []));
+    const partial = await invoke<ImpactScan>("scan", input);
+    expect(partial.rows[0].outcome).toBe("Unknown");
+    expect(partial.rows[0].unknownAfter).toEqual([billing.id]);
+    const withAbsence = { ...input, options: { allowAbsence: "labels = billing" } };
+    const permitted = await invoke<ImpactScan>("scan", withAbsence);
+    expect(permitted.rows.map(r => r.outcome)).toEqual(["Allowed absence", "Still covered", "Restored", "Still covered", "Existing gap"]);
+    vi.mocked(JiraClient.prototype.parse).mockImplementationOnce(async queries => queries.map(q => q === "labels = absent" ? ["invalid"] : []));
+    const uncertain = await invoke<ImpactScan>("scan", { ...input, options: { allowAbsence: "labels = absent" } });
+    expect(uncertain.rows[0].outcome).toBe("Unknown");
+    search.mockResolvedValueOnce(issues).mockResolvedValueOnce(issues.slice(1));
+    await expect(invoke("scan", input)).rejects.toThrow(/set changed/);
+  });
+
+  it("separates scope moves from gaps across work types and evaluates each filter on the original IDs", async () => {
+    vi.mocked(JiraClient.prototype.issueTypes).mockResolvedValue([{ id: "6", name: "Incident" }, { id: "8", name: "Task" }]);
+    const policy = await guided();
+    const [a, b] = policy.queues;
+    a.jql = "labels = billing";
+    b.jql = "labels = urgent";
+    policy.targets = [];
+    policy.exclusive = [];
+    const issues = ["6", "6", "8"].map((issueTypeId, i) => ({ id: String(i + 1), key: "HD-" + (i + 1),
+      fields: { projectId: "74", issueTypeId, labels: i === 0 ? ["billing", "urgent"] : [] } }));
+    vi.spyOn(JiraClient.prototype, "search").mockImplementation(async (_, type) => issues.filter(i => i.fields.issueTypeId === type));
+    vi.spyOn(JiraClient.prototype, "stableMatch").mockImplementation(async (_, ids, queries) => ({
+      status: "STABLE", matches: queries.map(q => ({
+        matchedIssues: issues.filter(i => compile(q, policy.domain).test(i.fields).match === true).map(i => i.id), errors: [],
+      })),
+    }));
+    const options = { scope: "issuetype = 8 OR labels = billing", types: ["8"] };
+    const args = { policy, queueId: a.id, jql: "labels = payments", extra: { [b.id]: "labels = vip" }, options };
+    const scan = await invoke<ImpactScan>("scan", args);
+    expect(scan.rows.map(r => r.outcome)).toEqual(["New gap", "Left scope", "Entered scope"]);
+    expect(scan.rows[2].violations).toContain("No business queue matches.");
+    expect(scan.rows[0].individual?.map(item => item.covered)).toEqual([true, true]);
+    const allowedEnter = await invoke<ImpactScan>("scan", { ...args, options: { ...options, allowAbsence: "issuetype = 8" } });
+    expect(allowedEnter.rows[2].outcome).toBe("Entered scope");
+    expect(allowedEnter.rows[2].violations).not.toContain("No business queue matches.");
+    const reduced = await invoke<ImpactScan>("scan", { ...args, extra: {}, options: { ...options, business: [a.id] } });
+    expect(reduced.rows[0].outcome).toBe("New gap");
+    await expect(invoke("scan", { ...args, options: { types: ["999"] } })).rejects.toThrow(/work types/);
+    vi.mocked(JiraClient.prototype.search).mockImplementation(async (_, type) => {
+      if (type === "8") throw new JiraError("PARTIAL", "Missing page");
+      return issues.slice(0, 2);
+    });
+    const partial = await invoke<ImpactScan>("scan", args);
+    expect(partial.failedTypes).toBe(1);
+    expect(partial.diagnostics[0]).toContain("Unchecked count unknown");
+    await expect(invoke("reviewScan", { policy, scan: partial })).rejects.toThrow(/complete scan/);
+  });
+
+  it("counts coverage from the last of 53 native queues without relaxing the save limit", async () => {
+    const desk = project();
+    desk.queues = Array.from({ length: 53 }, (_, i) => ({ ...desk.queues[0], id: String(i + 1), name: `Queue ${i + 1}` }));
+    vi.mocked(JiraClient.prototype.importProject).mockResolvedValue(desk);
+    const { policy } = await invoke<Workspace>("load", {});
+    policy.queues = policy.queues.map(q => ({ ...q, role: "business" }));
+    vi.spyOn(JiraClient.prototype, "search").mockResolvedValue([{ id: "5", key: "HD-5", fields: { issueTypeId: "6" } }]);
+    vi.spyOn(JiraClient.prototype, "stableMatch").mockImplementation(async (_, ids, queries) => ({
+      status: "STABLE", matches: queries.map((_, i) => ({ matchedIssues: [0, 2, 54].includes(i) ? ids : [], errors: [] })),
+    }));
+    const result = await invoke<ImpactScan>("scan", { policy, queueId: "1", jql: "labels = x" });
+    expect(result.rows[0]).toMatchObject({ before: ["1", "53"], after: ["53"], outcome: "Still covered" });
+    vi.spyOn(JiraClient.prototype, "issue").mockResolvedValue({ id: "5", key: "HD-5", fields: { issueTypeId: "6" } });
+    const inputs = await invoke<{ sample: { queues: unknown[] } }>("migrationInputs", { policy, key: "HD-5", requestTypes: false });
+    expect(inputs.sample.queues).toHaveLength(53);
+    await expect(invoke("save", { policy })).rejects.toThrow(/50 queues/);
+  });
+
+  it("rechecks multiple native drafts on the original IDs and rejects changed evidence", async () => {
+    const desk = project();
+    desk.queues.push({ ...desk.queues[0], name: "General", id: "35", jql: "labels = general" });
+    vi.mocked(JiraClient.prototype.importProject).mockImplementation(async () => structuredClone(desk));
+    const { policy } = await invoke<Workspace>("load", {});
+    policy.queues.forEach(q => { q.role = "business"; });
+    const issue = { id: "8", key: "HD-8", fields: { projectId: "74", issueTypeId: "6", priorityId: "7" } };
+    const search = vi.spyOn(JiraClient.prototype, "search").mockResolvedValue([issue]);
+    const read = vi.spyOn(JiraClient.prototype, "issues").mockResolvedValue([issue]);
+    vi.spyOn(JiraClient.prototype, "stableMatch").mockImplementation(async (_, ids, queries) => ({
+      status: "STABLE", matches: queries.map(q => ({ matchedIssues: q === "labels = general" || q === "priority = 9" ? [] : ids, errors: [] })),
+    }));
+    const lists = vi.spyOn(JiraClient.prototype, "queueMembership").mockImplementation(async (_, q) => q.id === "35" ? ["8"] : []);
+    const scan = await invoke<ImpactScan>("scan", { policy, queueId: "34", jql: "priority = 9", extra: { 35: "labels IS EMPTY" } });
+    expect(scan.rows[0]).toMatchObject({ before: ["34"], after: ["35"], outcome: "Still covered" });
+    await expect(invoke("reviewScan", { policy, scan }, "other")).rejects.toThrow(/original account/);
+    await expect(invoke("reviewScan", { policy, scan })).rejects.toThrow(/differ/);
+    desk.queues[0].jql = "priority = 9";
+    desk.queues[1].jql = "labels IS EMPTY";
+    expect(await invoke("reviewScan", { policy, scan })).toMatchObject({ rows: [{ outcome: "Agrees", actual: ["35"] }] });
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledWith("74", ["8"], [], true);
+    lists.mockRejectedValueOnce(new JiraError("PARTIAL", "Incomplete page"));
+    expect(await invoke("reviewScan", { policy, scan })).toMatchObject({
+      rows: [{ outcome: "Unverified", actual: ["35"], reasons: [expect.stringContaining("Incomplete page")] }],
+    });
+    lists.mockRejectedValueOnce(new JiraError("DENIED", "Access lost"));
+    await expect(invoke("reviewScan", { policy, scan })).rejects.toThrow(/Access lost/);
+    lists.mockResolvedValueOnce(["8"]);
+    expect(await invoke("reviewScan", { policy, scan })).toMatchObject({ rows: [{ outcome: "Unverified" }] });
+    issue.fields.priorityId = "9";
+    expect(await invoke("reviewScan", { policy, scan })).toMatchObject({ rows: [{ outcome: "Unverified" }] });
+    desk.queues[1].name = "Renamed";
+    await expect(invoke("reviewScan", { policy, scan })).rejects.toThrow(/stale/);
+    expect(storage.size).toBe(0);
+  });
+
+  it("retains confirmed members and marks unseen IDs unverified after 1,000 native entries", async () => {
+    const { policy } = await invoke<Workspace>("load", {});
+    policy.queues[0].role = "business";
+    const issues = ["1", "1001"].map(id => ({ id, key: "HD-" + id, fields: { projectId: "74", issueTypeId: "6" } }));
+    vi.spyOn(JiraClient.prototype, "search").mockResolvedValue(issues);
+    vi.spyOn(JiraClient.prototype, "issues").mockResolvedValue(issues);
+    vi.spyOn(JiraClient.prototype, "stableMatch").mockImplementation(async (_, ids, queries) => ({
+      status: "STABLE", matches: queries.map(() => ({ matchedIssues: ids, errors: [] })),
+    }));
+    const scan = await invoke<ImpactScan>("scan", { policy, queueId: "34", jql: "priority = 7", createdWithinDays: 7 });
+    const client = new JiraClient(async route => {
+      if (!route.value.includes("/issue?")) return new Response(JSON.stringify(project().queues[0]));
+      const start = Number(new URL(route.value, "https://example.com").searchParams.get("start"));
+      const values = Array.from({ length: 50 }, (_, i) => ({ id: String(start + i + 1) }));
+      return new Response(JSON.stringify({ start, size: values.length, isLastPage: false, values }));
+    });
+    const membership = client.queueMembership.bind(client);
+    vi.spyOn(JiraClient.prototype, "queueMembership").mockImplementation(membership);
+    expect(await invoke("reviewScan", { policy, scan })).toMatchObject({ rows: [
+      { id: "1", outcome: "Agrees", actual: ["34"] },
+      { id: "1001", outcome: "Unverified", reasons: [expect.stringContaining("1000-issue scan limit")] },
+    ] });
+  });
+
+  it("reads a real baseline only for the selected migration sample and checks for drift", async () => {
+    const { policy } = await invoke<Workspace>("load", {});
+    const type = { id: "9", issueTypeId: "6", name: "Onboarding" };
+    vi.spyOn(JiraClient.prototype, "requestTypes").mockResolvedValue([type]);
+    const read = vi.spyOn(JiraClient.prototype, "issue").mockResolvedValue({
+      id: "5", key: "HD-5", fields: { issueTypeId: "6", projectId: "74", priorityId: "7" },
+    });
+    const linked = vi.spyOn(JiraClient.prototype, "requestTypeId").mockResolvedValue("9");
+    const match = vi.spyOn(JiraClient.prototype, "stableMatch").mockResolvedValue({
+      status: "STABLE", matches: [{ matchedIssues: ["5"], errors: [] }],
+    });
+    const payload = { policy, requestTypes: true };
+    expect(await invoke("migrationInputs", payload)).toMatchObject({ requestTypes: [type] });
+    expect(read).not.toHaveBeenCalled();
+    expect(match).not.toHaveBeenCalled();
+    expect(await invoke("migrationInputs", { ...payload, key: "HD-5" })).toMatchObject({
+      sample: { requestTypeId: "9", queues: [{ id: "34", match: true }] },
+    });
+    expect(match).toHaveBeenCalledWith("74", ["5"], ["priority = 7"]);
+    linked.mockResolvedValueOnce("9").mockResolvedValueOnce("10");
+    await expect(invoke("migrationInputs", { ...payload, key: "HD-5" })).rejects.toThrow(/changed/);
+    expect(storage.size).toBe(0);
+  });
+
+  it("loads a migration window without IDs and reports requests missing type evidence", async () => {
+    const { policy } = await invoke<Workspace>("load", {});
+    const issues = ["1", "2"].map(id => ({ id, key: "HD-" + id, fields: { projectId: "74", issueTypeId: "6" } }));
+    const search = vi.spyOn(JiraClient.prototype, "search").mockResolvedValue(issues);
+    vi.spyOn(JiraClient.prototype, "requestTypes").mockResolvedValue([{ id: "11", name: "HR", issueTypeId: "6" }]);
+    vi.spyOn(JiraClient.prototype, "requestTypeId").mockResolvedValueOnce("11").mockRejectedValue(new JiraError("PARTIAL", "No request"));
+    vi.spyOn(JiraClient.prototype, "stableMatch").mockResolvedValue({
+      status: "STABLE", matches: [{ matchedIssues: ["1"], errors: [] }],
+    });
+    const input = { policy, requestTypes: true, windowDays: 7 };
+    expect(await invoke("migrationInputs", input)).toMatchObject({ total: 2, diagnostics: ["HD-2 · Request type unavailable"],
+      samples: [{ issue: { key: "HD-1" }, requestTypeId: "11", queues: [{ id: "34", match: true }] }] });
+    expect(search).toHaveBeenCalledWith("74", "6", 7, policy.domain.selects);
+    search.mockResolvedValueOnce(issues).mockResolvedValueOnce(issues.slice(1));
+    await expect(invoke("migrationInputs", { ...input, requestTypes: false })).rejects.toThrow(/changed/);
+    expect(storage.size).toBe(0);
+  });
+
+  it("checks an issue key across native queues even when a draft omits them", async () => {
+    await invoke("save", { policy: await guided() });
+    const issue = { id: "85", key: "HD-85", fields: { projectId: "74", issueTypeId: "6", priorityId: "9" } };
+    const read = vi.spyOn(JiraClient.prototype, "issue").mockResolvedValue(issue);
+    vi.spyOn(JiraClient.prototype, "lastChange").mockResolvedValue({ at: "2026-12-01", fields: ["Priority"] });
+    vi.spyOn(JiraClient.prototype, "stableMatch").mockResolvedValue({ status: "STABLE", matches: [{ matchedIssues: [], errors: [] }] });
+    vi.spyOn(JiraClient.prototype, "queueMembership").mockResolvedValue(["85"]);
+    const result = await invoke<QueueLookup>("lookup", { key: "hd-85" });
+    expect(read).toHaveBeenCalledWith("74", "HD-85");
+    expect(result.queues).toMatchObject([{ id: "34", listed: true, matched: false, local: { match: false },
+      errors: ["Native list and JQL disagree."] }]);
+    expect(JiraClient.prototype.lastChange).toHaveBeenCalledWith("85", ["priority"], []);
+    read.mockResolvedValueOnce(issue).mockResolvedValueOnce({ ...issue, fields: { ...issue.fields, priorityId: "7" } });
+    await expect(invoke("lookup", { key: "HD-85" })).rejects.toThrow(/changed/);
+  });
+
+  it("checks fields used by the simulation even when the native filters omit them", async () => {
+    const selects = [{ id: "70", name: "Delivery", options: [{ id: "71", name: "Mail" }] }];
+    vi.mocked(JiraClient.prototype.createMeta).mockResolvedValue({
+      selects: [...selects, { id: "80", name: "Other", options: [] }], priorities: [], blockers: [], labelsRequired: false, labelsAvailable: true,
+    });
+    const read = vi.spyOn(JiraClient.prototype, "issue").mockResolvedValue({
+      id: "85", key: "HD-85", fields: { projectId: "74", issueTypeId: "6" },
+    });
+    const history = vi.spyOn(JiraClient.prototype, "lastChange").mockRejectedValue(new JiraError("PARTIAL", "No history"));
+    vi.spyOn(JiraClient.prototype, "stableMatch").mockResolvedValue({ status: "STABLE", matches: [{ matchedIssues: [], errors: [] }] });
+    vi.spyOn(JiraClient.prototype, "queueMembership").mockResolvedValue([]);
+    vi.spyOn(JiraClient.prototype, "requestTypeId").mockResolvedValue("9");
+    vi.spyOn(JiraClient.prototype, "slaMetrics").mockResolvedValue([]);
+    const result = await invoke<QueueLookup>("lookup", { key: "HD-85", flow: true, selectIds: ["70"] });
+    expect(read).toHaveBeenLastCalledWith("74", "85", selects);
+    expect(history).toHaveBeenCalledWith("85", expect.arrayContaining(["customfield_70", "priority", "labels"]), []);
+    expect(result.history).toBeUndefined();
   });
 
   it("checks a saved model on open using the initial context and one final recheck", async () => {

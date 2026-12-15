@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   Download, FlaskConical, GitCompareArrows, LayoutDashboard, LoaderCircle,
   Play, RefreshCw, SlidersHorizontal, Workflow,
@@ -12,10 +12,14 @@ import { PolicyEditor } from "./PolicyEditor";
 import { Workbench } from "./Workbench";
 import { Badge, Dialog, Notice, count, download, labelName, priorityName, type StartTask } from "./ui";
 
+const Migrations = lazy(() => import("./Migrations"));
+const Simulation = lazy(() => import("./Simulation"));
 const tabs = [
   { name: "Workbench", icon: LayoutDashboard },
   { name: "Policy", icon: SlidersHorizontal },
   { name: "Compare", icon: GitCompareArrows },
+  { name: "Migrations", icon: Workflow },
+  { name: "Simulate", icon: Play },
   { name: "Jira checks", icon: FlaskConical },
 ] as const;
 type Page = typeof tabs[number]["name"];
@@ -77,7 +81,8 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
 
   function change(next: Policy) {
     setCandidate(draft => draft && draft.policy.id === next.id &&
-      next.queues.some(q => q.id === draft.queueId && q.jql !== draft.jql) ? draft : undefined);
+      next.queues.some(q => q.id === draft.queueId && (q.jql !== draft.jql || Object.keys(draft.settings?.extra ?? {}).length ||
+        Object.keys(draft.settings?.options ?? {}).length || draft.settings?.days)) ? { ...draft, preview: undefined } : undefined);
     setPolicy(next);
     setRun(undefined);
     setCaseItem(undefined);
@@ -322,11 +327,35 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
             {page === "Policy" && <PolicyEditor workspace={workspace} policy={policy} change={change} dirty={dirty} note={message}
               loadType={id => load(id)} submit={save => check(policy, save)} discard={() => change(workspace.policy)} />}
             {page === "Compare" && <Candidate policy={policy} synthetic={synthetic} item={caseItem} start={start}
-              draft={candidate} setDraft={setCandidate}
+              draft={candidate} setDraft={setCandidate} scope={workspace.draftScope ?? "local"}
+              remember={expectation => {
+                change({ ...policy, regressions: [...policy.regressions, expectation] });
+                show("Policy");
+                setMessage("Proposed membership added to your draft. Review the expectation before saving.");
+                requestAnimationFrame(() => document.getElementById("expectations")?.scrollIntoView());
+              }}
               stage={(id, jql) => check({ ...policy, queues: policy.queues.map(q => q.id === id ? { ...q, jql } : q) })}
               recheck={(queueId, jql) => recheck(policy, queueId, jql)} />}
+            {page === "Simulate" && <Suspense fallback={<p>Loading simulation…</p>}>
+              <Simulation policy={policy} synthetic={synthetic} scope={workspace.draftScope ?? "local"} start={start} />
+            </Suspense>}
+            {page === "Migrations" && <Suspense fallback={<p>Loading migration preview…</p>}>
+              <Migrations policy={policy} synthetic={synthetic} scope={workspace.draftScope ?? "local"} start={start} />
+            </Suspense>}
             {page === "Jira checks" && <JiraChecks policy={policy} workspace={workspace} start={start} selected={caseItem}
               setFixtures={updateFixtures}
+              draft={(id, issue) => {
+                const queue = workspace.nativeQueues.find(q => q.id === id);
+                if (!queue || policy.domain.issueType.id !== issue.fields.issueTypeId) {
+                  setError("Select this issue's work type in Policy and reload the queue.");
+                  return;
+                }
+                const next = policy.queues.some(q => q.id === id) ? policy : { ...policy, queues: [...policy.queues, queue] };
+                change(next);
+                setCandidate({ policy: next, queueId: id, jql: queue.jql });
+                show("Compare");
+                setMessage(`Draft for ${issue.key} · ID ${issue.id}. Edit the filter and scan visible issues to check its impact.`);
+              }}
               verified={(issueId, report) => {
                 if (!caseItem || !run || run.sourceFingerprint !== report.sourceFingerprint ||
                   run.policyFingerprint !== report.policyFingerprint) return;

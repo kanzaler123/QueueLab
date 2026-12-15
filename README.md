@@ -4,7 +4,9 @@
 
 QueueLab is an Atlassian Forge app for Jira Service Management Cloud. Service desk administrators can compare queue filters, specify which teams must see each kind of request, and check a proposed change against both generated cases and real Jira issues.
 
-Built for [Codegeist 2026](https://codegeist2026.devpost.com/) in the **Apps for Business Teams** category. One operator used two administrator accounts to install the [production app](docs/STATUS.md) on two fresh JSM sites through a privately shared link.
+Built for [Codegeist 2026](https://codegeist2026.devpost.com/) in the **Apps for Business Teams** category. The [production release](docs/STATUS.md) includes Simulate, Migrations and issue scans. The local preview uses synthetic data.
+
+Start with **Simulate** to see how two changes can hide an onboarding request without changing its queue. Compare the three repairs and check whether the SLA stays paused. Open **Migrations** for request type and single-select examples. In Jira, use **Jira checks** to find a specific issue or **Compare → Scan issues** to find gaps without supplying IDs.
 
 [Try it locally](#try-it-locally) · [Install and test in Jira](docs/JUDGE_GUIDE.md) · [Validation results](docs/VALIDATION.md)
 
@@ -29,7 +31,7 @@ npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite in a browser tab. **Synthetic preview** runs without a Jira account and stores saved drafts in that tab's session.
+Open the URL printed by Vite in a browser tab. **Synthetic preview** runs without a Jira account. Policy drafts use tab session storage. Saved simulations use local browser storage.
 
 1. Both sample requests pass, but only **6 of 8** generated cases pass. Select **Failed 2** to see the gaps.
 2. Open the **High** × **OTHER** cell. Here, `OTHER` represents labels outside the filters, such as `billing`. The second gap is a High priority request with no labels.

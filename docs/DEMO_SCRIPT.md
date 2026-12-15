@@ -1,5 +1,27 @@
 # QueueLab English demonstration
 
+## Plan 2.1 · The missing laptop request
+
+The 3:06 private cut uses a local browser session, English narration and on-screen text. Each row gives the start of a scene. The examples use modeled requests and supplied rules. The live development project was empty. A populated Jira replay and the five-issue billing check still need a dedicated test run.
+
+| Start | Screen | Narration |
+| --- | --- | --- |
+| 00:00 | The missing laptop request | A new employee needs a computer shipped early. The equipment team has not edited its queue. So why would a request disappear? Queue Lab lets us replay the proposed changes before anyone saves them. |
+| 00:14 | Change A moves the request | Change A moves an advance request into a waiting status. On its own, that works. The service timer keeps running and the onboarding team still sees the request. |
+| 00:26 | Two changes, one gap | Change B pauses the timer in that status. By itself it has no effect. Together the two changes leave the request in the overview, outside both working queues. The urgent queue only accepts the highest priority. |
+| 00:42 | Follow the trigger | Expand the first difference. The creation rule changes the status, the timer pauses, and the running condition fails. These are modeled events. Native Jira evidence stays separate. |
+| 00:57 | Preserve both goals | Removing the timer filter also brings back an ordinary waiting request. Skipping automation keeps the timer running. A narrower exception lets the equipment team see early shipments while the timer stays paused. |
+| 01:12 | Keep the guard conditions | The project, request type, and unresolved conditions stay outside the parentheses. The exception only applies to waiting requests with the shipping label. Both changes remain on. |
+| 01:25 | Check working time | The example uses a Monday through Friday calendar in Singapore. Fifteen minutes pass on Friday before the pause. When the timer resumes on Monday at nine thirty, one hundred and five working minutes remain. |
+| 01:40 | Catch a missing return path | Now remove the return transition and replay. The simulator identifies the interrupted step. It cannot confirm the expected recovery. We can restore the saved draft and check it again. |
+| 01:54 | Keep the expectation | A saved expectation checks the same input, branch, and repair after the next edit. This example is stored in this browser. The handoff includes the original filter for rollback. |
+| 02:07 | Duplicate a request type | What about a new request type? A copy shares its underlying work type. A group filter starts matching when the copy joins the group. The explicit list still needs review. |
+| 02:21 | Protect stored values | Disabling an option does not erase its stored identifier. The model separates existing selections from future requests and flags blocked creation. Unknown names require verification. |
+| 02:34 | Test before saving | The original workbench also checks queue filters against generated combinations. Here, both registered examples pass, but two unregistered cases reveal a gap. Select one to investigate. |
+| 02:49 | Verify with your own service desk | Open Queue Lab under Queues in a dedicated Jira Service Management project. Use Simulate for this example, Jira checks for a visible request, or Compare to scan a candidate. Only an administrator applies the native changes. |
+
+## Earlier recording · engine 0.4.0
+
 The private release cut runs 4:25.88 with English narration and captions. It combines the local example, archived Jira evidence and development screens from the earlier rehearsal with production 2.1.0 workbench captures and recorded MCP results. The separate 30-second rehearsal covers the original model and Jira example.
 
 ## Thirty-second cut

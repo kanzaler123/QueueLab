@@ -1,5 +1,5 @@
 import type {
-  CandidateResult, CheckRun, Fields, Fixture, FixturePlan, OracleReport, Policy, Workspace,
+  CandidateResult, CheckRun, Fields, Fixture, FixturePlan, ImpactScan, MigrationInputs, NativeReview, OracleReport, Policy, QueueLookup, Workspace,
 } from "./index";
 
 export type ReportResponse<T> = T | { gzip: string };
@@ -10,8 +10,13 @@ export type Methods = {
   save: (input: { policy: Policy }) => Policy;
   check: (input: { policy: Policy }) => ReportResponse<CheckRun>;
   compare: (input: { policy: Policy; queueId: string; jql: string }) => ReportResponse<CandidateResult>;
+  scan: (input: { policy: Policy; queueId: string; jql: string; createdWithinDays?: number; extra?: Record<string, string>;
+    options?: ImpactScan["options"] }) => ReportResponse<ImpactScan>;
+  reviewScan: (input: { policy: Policy; scan: ImpactScan }) => ReportResponse<NativeReview>;
+  lookup: (input: { key: string; flow?: boolean; selectIds?: string[] }) => ReportResponse<QueueLookup>;
+  migrationInputs: (input: { policy: Policy; key?: string; requestTypes: boolean; windowDays?: number }) => ReportResponse<MigrationInputs>;
   oracle: (input: { policy: Policy; issueIds: string[] }) => ReportResponse<OracleReport>;
-  previewFixtures: (input: { policy: Policy; fields?: Fields }) => FixturePlan;
+  previewFixtures: (input: { policy: Policy; fields?: Fields; swap?: boolean }) => FixturePlan;
   createFixture: (input: { plan: FixturePlan; index: number; confirmedProjectKey: string }) => Fixture;
   cleanupFixture: (input: { runId: string; index: number; confirmDeletedKey?: string }) => Fixture;
   recoverFixture: (input: { runId: string; index: number; issueId: string }) => Fixture;

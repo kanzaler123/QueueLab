@@ -236,11 +236,13 @@ dialog::backdrop, .loading { background: var(--ds-blanket, #16264255); }
   .summary-detail { padding-left: 16px; }
   .overview { gap: 16px; }
 }
-@media (max-width: 850px) {
+@media (max-width: 1100px) {
   .topbar .container { padding-top: 14px; flex-wrap: wrap; gap: 10px; }
   nav { order: 3; flex: 1 1 100%; overflow-x: auto; gap: 24px; }
   nav button { padding-block: 12px; }
   nav button[aria-current]::after { bottom: 0; }
+}
+@media (max-width: 850px) {
   .overview { grid-template-columns: 1fr 1fr; }
   .overview > .row { grid-column: 1 / -1; }
   .summary-detail { border: none; padding: 0; }

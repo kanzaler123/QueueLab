@@ -1,11 +1,13 @@
 import { gzipSync } from "node:zlib";
 import { NeedsAuthenticationError } from "@forge/api";
 import { makeResolver, type Request } from "@forge/resolver";
-import type { Policy, Workspace } from "../../../packages/contracts";
+import { fingerprint, type MigrationInputs, type Policy, type Workspace } from "../../../packages/contracts";
 import type { Methods } from "../../../packages/contracts/api";
 import { report } from "../../../packages/contracts/run";
 import { check } from "../../../packages/engine";
 import { JiraError } from "../../../packages/jira";
+import { mapConcurrent } from "../../../packages/jira/http";
+import { lookup, reviewScan, scan } from "./impact";
 import { casesFor, runOracle, sameCase } from "./oracle";
 import { bindPolicy, openPolicy, projectSession, readContext, regressionIds, requireInput } from "./policy";
 import { observe, reviewCandidate } from "./regressions";
@@ -17,6 +19,12 @@ function session(context: Request["context"]) {
 
 function authorized(context: Request["context"], policy: Policy) {
   return openPolicy(session(context), policy.domain.issueType.id, policy);
+}
+
+async function scanAccess(context: Request["context"], policy: Policy) {
+  const user = session(context);
+  const current = await readContext(user.jira, user.store, user.projectId, policy.domain.issueType.id);
+  return bindPolicy(user, current, policy, Math.max(50, current.project.queues.length));
 }
 
 function bounded<T>(result: T) {
@@ -70,7 +78,8 @@ export const handler = makeResolver<Methods>({
         }
       }
     }
-    const workspace: Workspace = { mode: "jira", policy, nativeQueues: project.queues, issueTypes, notices, canCreate,
+    const workspace: Workspace = { mode: "jira", draftScope: fingerprint([context.cloudId, user.actor, projectId]),
+      policy, nativeQueues: project.queues, issueTypes, notices, canCreate,
       canEdit: project.permissions.admin, fixtures };
     if (!payload.checkSaved || !policy.revision || policy.regressions.length) return workspace;
     try {
@@ -111,6 +120,66 @@ export const handler = makeResolver<Methods>({
     return bounded(await reviewCandidate(await authorized(context, policy), policy, queueId, jql));
   },
 
+  async scan({ context, payload: { policy, queueId, jql, createdWithinDays, extra, options } }) {
+    return bounded(await scan(await scanAccess(context, policy), policy, queueId, jql, createdWithinDays, extra, options));
+  },
+
+  async reviewScan({ context, payload }) {
+    return bounded(await reviewScan(session(context), payload.policy, payload.scan));
+  },
+
+  async lookup({ context, payload: { key, flow, selectIds } }) {
+    return bounded(await lookup(session(context), key, flow, selectIds));
+  },
+
+  async migrationInputs({ context, payload: { policy, key, requestTypes, windowDays } }) {
+    const { jira, projectId, fresh } = await scanAccess(context, policy);
+    const { serviceDeskId, domain, queues } = policy;
+    const types = requestTypes ? await jira.requestTypes(serviceDeskId) : [];
+    const batch = windowDays !== undefined;
+    requireInput(key === undefined || (!batch && typeof key === "string" && key.trim()), "Enter a Jira issue key or select a window.");
+    const read = async () => batch ? jira.search(projectId, domain.issueType.id, windowDays || undefined, domain.selects)
+      : key ? [await jira.issue(projectId, key.trim().toUpperCase(), domain.selects)] : [];
+    const issues = await read();
+    const diagnostics: string[] = [];
+    const samples: NonNullable<MigrationInputs["samples"]> = [];
+    if (issues.length) {
+      requireInput(issues.every(i => i.fields.issueTypeId === domain.issueType.id), "Select the issue's work type in Policy first.");
+      const queries = queues.map(q => q.jql);
+      const baseline = queries.length ? await Promise.all([jira.parse(queries),
+        jira.stableMatch(projectId, issues.map(i => i.id), queries)]) : undefined;
+      const matches = baseline?.[1].matches.map((row, i) => {
+        const errors = [...baseline[0][i], ...row.errors];
+        if (baseline[1].status !== "STABLE") errors.push("Jira indexing is pending.");
+        return { id: queues[i].id, members: new Set(row.matchedIssues), errors };
+      }) ?? [];
+      const linked = await mapConcurrent(issues, 4, async issue => {
+        if (!requestTypes) return;
+        try {
+          const id = await jira.requestTypeId(serviceDeskId, issue.id);
+          if (types.some(t => t.id === id && t.issueTypeId === domain.issueType.id)) return id;
+        } catch (error) {
+          if (!batch || !(error instanceof JiraError) || error.code === "RATE_LIMITED") throw error;
+        }
+        requireInput(batch, "This request type is unavailable in the selected context.");
+        diagnostics.push(issue.key + " · Request type unavailable");
+      });
+      const latest = await read();
+      requireInput(fingerprint(issues) === fingerprint(latest)
+        && (!key || !requestTypes || linked[0] === await jira.requestTypeId(serviceDeskId, issues[0].id)),
+        "The request set changed during the check. Load it again.");
+      issues.forEach((issue, i) => {
+        if (!requestTypes || linked[i]) samples.push({ issue, requestTypeId: linked[i],
+          queues: matches.map(m => ({ id: m.id, errors: m.errors, match: m.errors.length ? "unknown" : m.members.has(issue.id) })) });
+      });
+    }
+    if (requestTypes) requireInput(fingerprint(types) === fingerprint(await jira.requestTypes(serviceDeskId)),
+      "Request types changed during the check. Load them again.");
+    await fresh();
+    return bounded({ requestTypes: types, sample: key ? samples[0] : undefined, samples: batch ? samples : undefined,
+      total: batch ? issues.length : undefined, diagnostics, observedAt: new Date().toISOString() });
+  },
+
   async oracle({ context, payload: { policy, issueIds } }) {
     const { jira, fresh, store } = await authorized(context, policy);
     requireInput(Array.isArray(issueIds) && issueIds.length <= 50 && issueIds.every(id =>
@@ -120,10 +189,11 @@ export const handler = makeResolver<Methods>({
     return bounded(result);
   },
 
-  async previewFixtures({ context, payload: { policy, fields } }) {
+  async previewFixtures({ context, payload: { policy, fields, swap } }) {
     const { projectId, current, store, jira } = await authorized(context, policy);
     requireInput(current.canCreate, "Create and cleanup permissions and compatible fields are required.");
-    const cases = casesFor(policy, fields);
+    const cases = swap ? [["billing"], ["billing", "urgent"], ["payments"], ["payments", "urgent"], []]
+      .map(labels => ({ labels, priorityId: policy.domain.priorities.at(-1)!.id })) : casesFor(policy, fields);
     const issueTypeId = policy.domain.issueType.id;
     const meta = await jira.createMeta(projectId, issueTypeId);
     requireInput(!meta.labelsRequired || cases.every(c => c.labels.length > 0),

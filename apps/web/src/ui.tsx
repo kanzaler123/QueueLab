@@ -1,4 +1,5 @@
-import type { Domain, EngineOptions, Fields, JiraStatus } from "../../../packages/contracts";
+import { fingerprint, type Domain, type EngineOptions, type Fields, type JiraStatus } from "../../../packages/contracts";
+import { engineVersion } from "../../../packages/contracts/run";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, CheckCircle2, CircleX, Copy, Info, X } from "lucide-react";
 
@@ -16,6 +17,33 @@ export function Notice({ tone, children }: { tone: Exclude<Tone, "neutral">; chi
       <div>{children}</div>
     </div>
   );
+}
+
+export function DraftButtons<T>({ scope, source, draft, restore }: {
+  scope: string; source: unknown; draft: T; restore: (draft: T) => void;
+}) {
+  const [notice, setNotice] = useState("");
+  const key = "queuelab:draft:" + scope;
+  const save = () => {
+    try {
+      localStorage.setItem(key, JSON.stringify({ draft, source: fingerprint([engineVersion, source]) }));
+      setNotice("Draft saved in this browser.");
+    } catch { setNotice("Browser storage unavailable."); }
+  };
+  const load = () => {
+    try {
+      const data = JSON.parse(localStorage.getItem(key) ?? "null");
+      if (!data?.draft || data.source !== fingerprint([engineVersion, source])) {
+        setNotice("No matching draft for this source and version."); return;
+      }
+      restore(data.draft);
+      setNotice("Draft restored. Check the predictions again.");
+    } catch { setNotice("Could not read the saved draft."); }
+  };
+  return <div className="row wrap">
+    <button onClick={save}>Save local draft</button><button onClick={load}>Restore local draft</button>
+    {notice && <p>{notice}</p>}
+  </div>;
 }
 
 export function CopyButton({ value, label }: { value: string; label: string }) {

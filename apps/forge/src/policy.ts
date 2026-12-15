@@ -19,9 +19,9 @@ export async function openPolicy(user: ReturnType<typeof projectSession>, issueT
   return bindPolicy(user, current, draft);
 }
 
-export function bindPolicy(user: ReturnType<typeof projectSession>, current: Awaited<ReturnType<typeof readContext>>, draft?: Policy) {
+export function bindPolicy(user: ReturnType<typeof projectSession>, current: Awaited<ReturnType<typeof readContext>>, draft?: Policy, maxQueues = 50) {
   const policy = draft ?? current.policy;
-  validatePolicy(policy, current.policy, current.project.queues);
+  validatePolicy(policy, current.policy, current.project.queues, maxQueues);
   const fresh = async (saving = false) => {
     const latest = await readContext(user.jira, user.store, user.projectId, current.policy.domain.issueType.id, current.policy.revision);
     requireInput(latest.policy.sourceFingerprint === policy.sourceFingerprint
@@ -36,13 +36,13 @@ function text(s: string) {
   return typeof s === "string" && !!s.trim() && s.length <= maxJqlLength;
 }
 
-export function validatePolicy(p: Policy, current: Policy, nativeQueues: Queue[]) {
+export function validatePolicy(p: Policy, current: Policy, nativeQueues: Queue[], maxQueues = 50) {
   requireInput(p.id === current.id && p.serviceDeskId === current.serviceDeskId &&
     p.revision === current.revision && p.sourceFingerprint === current.sourceFingerprint &&
     fingerprint(p.domain) === fingerprint(current.domain), "Source, domain or revision changed. Reload and check again.");
-  requireInput(text(p.name) && text(p.scope) && Array.isArray(p.queues) && p.queues.length <= 50 &&
+  requireInput(text(p.name) && text(p.scope) && Array.isArray(p.queues) && p.queues.length <= maxQueues &&
     typeof p.coverage === "boolean" && typeof p.requireFallback === "boolean" &&
-    Buffer.byteLength(JSON.stringify(p)) <= 100000, "Check the policy name, scope and size (50 queues, 100 KB maximum).");
+    Buffer.byteLength(JSON.stringify(p)) <= 100000, `Check the policy name, scope and size (${maxQueues} queues, 100 KB maximum).`);
   const ids = new Set<string>();
   for (const q of p.queues) {
     requireInput(text(q.name) && text(q.jql) && typeof q.id === "string" && !ids.has(q.id)
@@ -115,7 +115,7 @@ export async function readContext(jira: JiraClient, store: Storage, projectId: s
   if (saved) {
     requireInput(saved.serviceDeskId === project.serviceDeskId, "The service desk mapping has changed.");
     if (saved.sourceFingerprint !== source || fingerprint(saved.domain) !== fingerprint(domain)) {
-      notices.push("Saved results are stale. Current queues and metadata have been reloaded. Review and check again.");
+      notices.push("Jira queues or field settings have changed since this policy was saved. Checks use the current settings. Review them before saving.");
     }
     const queues = saved.queues.map(q => {
       if (q.kind === "draft") return q;

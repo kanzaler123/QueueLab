@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RequestProductMethod } from "@forge/api";
-import type { Queue } from "../../packages/contracts";
+import type { Queue, QueueLookup } from "../../packages/contracts";
 import { JiraClient, type FixtureInput, type FixtureLedger, type FixtureRecord } from "../../packages/jira";
 
 const asUser = vi.hoisted(() => vi.fn());
@@ -108,8 +108,12 @@ describe("Jira caller and scope", () => {
     expect(await early.client.queueMembership("8", queue, ["8"])).toEqual(["8"]);
     expect(early.calls).toHaveLength(3);
     // Max pages cap: refuses unbounded queue pagination
-    const huge = scripted(queue, page([issue("1")], 0, false), page([issue("2")], 1, false));
-    await expect(huge.client.queueMembership("8", queue, ["99"], 2)).rejects.toMatchObject({ code: "PARTIAL" });
+    const huge = scripted(queue, page([issue("1")], 0, false), page([issue("2")], 1, false), queue);
+    await expect(huge.client.queueMembership("8", queue, ["1", "99"], 2)).rejects.toMatchObject({
+      code: "PARTIAL", seen: new Set(["1"]),
+    });
+    const changed = scripted(queue, page([issue("1")], 0, false), { ...queue, jql: "labels = y" });
+    await expect(changed.client.queueMembership("8", queue, ["1", "99"], 1)).rejects.toMatchObject({ code: "SOURCE_CHANGED" });
   });
 
   it("can skip queue pagination on lightweight project checks, preserves statusCategory, and retries transient 503 reads once", async () => {
@@ -170,6 +174,64 @@ describe("Jira caller and scope", () => {
     );
     expect((await client.issues("37", ["9", "2"])).map(i => i.id)).toEqual(["9", "2"]);
     await expect(client.issues("37", ["9", "2"])).rejects.toMatchObject({ code: "DENIED" });
+  });
+
+  it("preserves the scan timestamp when rechecking just the original IDs", async () => {
+    const raw = { ...issue("9"), fields: { ...issue("9").fields, updated: "2026-12-14T18:00:00Z" } };
+    const { client, calls } = scripted({ issues: [raw], isLast: true }, { issues: [raw] });
+    const scanned = await client.search("37", "3", 7);
+    expect(await client.issues("37", ["9"], [], true)).toEqual(scanned);
+    expect(calls[1].body).toMatchObject({ issueIdsOrKeys: ["9"], fields: expect.arrayContaining(["updated"]) });
+  });
+
+  it("compares observed SLA cycles with independent running queries and keeps calendar hours separate", async () => {
+    const { client } = scripted(page([
+      { id: "8", name: "Delivery", ongoingCycle: { paused: true, withinCalendarHours: true, remainingTime: { millis: 6300000 } },
+        completedCycles: [{ startTime: { epochMillis: 10 }, stopTime: { epochMillis: 40 }, goalDuration: { millis: 90 },
+          elapsedTime: { millis: 30 }, remainingTime: { millis: 60 }, breached: false }] },
+      { id: "9", name: "Response", ongoingCycle: { paused: false, withinCalendarHours: false } },
+    ]));
+    const match = vi.spyOn(client, "stableMatch").mockResolvedValue({ status: "STABLE", matches: [
+      { matchedIssues: [], errors: [] }, { matchedIssues: ["12"], errors: [] },
+    ] });
+    expect(await client.slaMetrics("37", "12")).toMatchObject([
+      { cycle: "Paused", remaining: 105, running: false, active: { remainingMs: 6300000 },
+        completed: [{ start: 10, stop: 40, goalMs: 90, elapsedMs: 30, remainingMs: 60, breached: false }] },
+      { cycle: "Running", inHours: false, running: true },
+    ]);
+    expect(match).toHaveBeenCalledWith("37", ["12"], ['"Delivery" = running()', '"Response" = running()']);
+  });
+
+  it("reads request types across pages without treating portal groups as JQL groups", async () => {
+    const first = { id: "10", name: "Join", issueTypeId: "3", groupIds: ["6"] };
+    const { client, calls } = scripted(page([first], 0, false), page([{ ...first, id: "11" }], 1),
+      { issueId: "12", serviceDeskId: "8", requestTypeId: "10" }, { issueId: "12", serviceDeskId: "9", requestTypeId: "10" });
+    expect(await client.requestTypes("8")).toEqual([{ id: "10", name: "Join", issueTypeId: "3" },
+      { id: "11", name: "Join", issueTypeId: "3" }]);
+    expect(calls[1].path).toContain("/servicedesk/8/requesttype?start=1");
+    expect(await client.requestTypeId("8", "12")).toBe("10");
+    await expect(client.requestTypeId("8", "12")).rejects.toMatchObject({ code: "PARTIAL" });
+  });
+
+  it("scopes key lookup, follows field history pages and validates the creation window", async () => {
+    const { client, calls } = scripted(issue("12"), issue("12"),
+      { startAt: 0, total: 2, values: [{ created: "Monday", items: [{ fieldId: "priority", field: "Priority", from: "4", to: "5" },
+        { fieldId: "customfield_456", field: "Delivery", from: null, to: "8" }] }] },
+      { startAt: 1, total: 2, values: [{ created: "Tuesday", items: [{ fieldId: "labels", field: "Labels",
+        fromString: null, toString: "payments urgent" }] }] },
+      { issues: [issue("12")], isLast: true });
+    await expect(client.issue("37", "../INC-12")).rejects.toMatchObject({ code: "INVALID" });
+    expect((await client.issue("37", "INC-12")).id).toBe("12");
+    await expect(client.issue("42", "INC-12")).rejects.toMatchObject({ code: "DENIED" });
+    const history: QueueLookup["history"] = [];
+    expect(await client.lastChange("12", ["priority", "labels", "customfield_456"], history)).toEqual({ at: "Tuesday", fields: ["Labels"] });
+    expect(history[0]).toMatchObject({ fieldIds: ["priority", "customfield_456"], before: { priorityId: "4", selectIds: { 456: null } },
+      after: { priorityId: "5", selectIds: { 456: "8" } } });
+    expect(history[1]).toMatchObject({ before: { labels: [] }, after: { labels: ["payments", "urgent"] } });
+    expect(calls[3].path).toContain("startAt=1");
+    await expect(client.search("37", "3", -1)).rejects.toMatchObject({ code: "INVALID" });
+    await client.search("37", "3", 7);
+    expect(calls[4].body).toMatchObject({ jql: 'project = 37 AND issuetype = 3 AND created >= "-7d" ORDER BY key ASC' });
   });
 
   it("scopes enhanced search, follows every token and rejects truncation and injection", async () => {

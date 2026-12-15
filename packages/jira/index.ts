@@ -1,9 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { route, type Route } from "@forge/api";
-import type { Fields, Fixture, Issue, Option, Queue, SelectField, StatusOption } from "../contracts";
+import type { Fields, Fixture, Issue, Option, Queue, QueueLookup, RequestType, SelectField, StatusOption } from "../contracts";
 import { complete, JiraError, JiraHttp, mapConcurrent, numeric, valid, wait } from "./http";
 
 export { JiraError };
+export class QueueLimitError extends JiraError {
+  constructor(name: string, limit: number, readonly seen: Set<string>) {
+    super("PARTIAL", `Native queue "${name}" exceeded ${limit}-issue scan limit. Narrow the queue or verify via JQL.`);
+  }
+}
 export type JiraIssue = Issue;
 export type JiraMatch = { matchedIssues: string[]; errors: string[] };
 export type JiraPermissions = { browse: boolean; admin: boolean; create: boolean; delete: boolean };
@@ -56,6 +61,7 @@ type RawIssue = {
     priority?: { id: string } | null;
     creator?: { accountId: string };
     summary?: string;
+    updated?: string;
     [key: `customfield_${string}`]: { id: string } | null | undefined;
   };
 };
@@ -184,11 +190,32 @@ export class JiraClient extends JiraHttp {
       start += page.size;
       if (page.isLastPage || remaining.size === 0) break;
       if (pages + 1 >= maxPages) {
-        throw new JiraError("PARTIAL", `Native queue "${queue.name}" exceeded ${maxPages * 50}-issue scan limit. Narrow the queue or verify via JQL.`);
+        await verify();
+        throw new QueueLimitError(queue.name, maxPages * 50, new Set(issueIds.filter(id => seen.has(id))));
       }
     }
     await verify();
     return issueIds.filter(id => seen.has(id));
+  }
+
+  async requestTypes(serviceDeskId: string) {
+    valid(numeric(serviceDeskId), "Invalid service desk ID.");
+    return this.servicePages(
+      start => route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype?start=${start}&limit=50`,
+      (type: RequestType) => {
+        complete(numeric(type.issueTypeId));
+        return { ...option(type), issueTypeId: type.issueTypeId };
+      },
+    );
+  }
+
+  async requestTypeId(serviceDeskId: string, issueId: string) {
+    valid(numeric(serviceDeskId) && numeric(issueId), "Invalid service desk or issue ID.");
+    const request = await this.request<{ serviceDeskId: string; issueId: string; requestTypeId: string }>(
+      route`/rest/servicedeskapi/request/${issueId}`,
+    );
+    complete(request.serviceDeskId === serviceDeskId && request.issueId === issueId && numeric(request.requestTypeId));
+    return request.requestTypeId;
   }
 
   async issueTypes(projectId: string): Promise<(Option & { statuses?: StatusOption[] })[]> {
@@ -276,17 +303,94 @@ export class JiraClient extends JiraHttp {
   }
 
   async issue(projectId: string, id: string, selects: SelectField[] = []): Promise<Issue> {
-    valid(numeric(projectId) && numeric(id), "Invalid project or issue ID.");
+    valid(numeric(projectId) && (numeric(id) || (hasText(id) && /^[A-Z][A-Z0-9_]*-[1-9]\d*$/.test(id))),
+      "Enter a Jira issue key or numeric ID.");
     const fields = [...issueFields, ...selects.map(field => `customfield_${field.id}`)];
     const raw = await this.request<RawIssue>(route`/rest/api/3/issue/${id}?fields=${fields.join(",")}`);
-    complete(raw.id === id);
+    complete(numeric(id) ? raw.id === id : raw.key === id);
     return readIssue(projectId, raw, selects);
   }
 
-  async issues(projectId: string, ids: string[], selects: SelectField[] = []): Promise<Issue[]> {
+  async slaMetrics(projectId: string, id: string) {
+    valid(numeric(projectId) && numeric(id), "Invalid issue or project ID.");
+    type Cycle = { startTime?: { epochMillis?: number }; stopTime?: { epochMillis?: number }; breached?: boolean;
+      remainingTime?: { millis?: number }; elapsedTime?: { millis?: number }; goalDuration?: { millis?: number } };
+    type Metric = Option & { ongoingCycle?: Cycle & { paused?: boolean; withinCalendarHours?: boolean }; completedCycles?: Cycle[] };
+    const snapshot = (c: Cycle) => ({ start: c.startTime?.epochMillis, stop: c.stopTime?.epochMillis,
+      goalMs: c.goalDuration?.millis, elapsedMs: c.elapsedTime?.millis, remainingMs: c.remainingTime?.millis, breached: c.breached });
+    const metrics = await this.servicePages(
+      start => route`/rest/servicedeskapi/request/${id}/sla?start=${start}&limit=50`,
+      (item: Metric) => {
+        const active = item.ongoingCycle;
+        const cycle = active ? active.paused === true ? "Paused" : active.paused === false ? "Running" : "Unknown"
+          : item.completedCycles?.length ? "Completed" : "Not started";
+        const millis = active?.remainingTime?.millis;
+        return { ...option(item), cycle, inHours: active?.withinCalendarHours,
+          active: active && snapshot(active), completed: item.completedCycles?.map(snapshot),
+          remaining: typeof millis === "number" ? Math.round(millis / 60000) : undefined };
+      },
+    );
+    if (!metrics.length) return [];
+    const queries = metrics.map(m => `${JSON.stringify(m.name)} = running()`);
+    const result = await this.stableMatch(projectId, [id], queries);
+    return metrics.map((m, i) => ({ ...m, running: result.status === "STABLE" && !result.matches[i].errors.length
+      ? result.matches[i].matchedIssues.includes(id) : "unknown" as const }));
+  }
+
+  async lastChange(id: string, fieldIds: string[], history?: QueueLookup["history"]) {
+    valid(numeric(id), "Invalid issue ID.");
+    type Change = { created: string; items: { fieldId?: string; field: string; from?: string | null; to?: string | null;
+      fromString?: string | null; toString?: string | null }[] };
+    let latest: { at: string; fields: string[] } | undefined;
+    let start = 0;
+    let total: number | undefined;
+    do {
+      const page = await this.request<{ startAt: number; total: number; values: Change[] }>(
+        route`/rest/api/3/issue/${id}/changelog?startAt=${start}&maxResults=100`,
+      );
+      total ??= page.total;
+      complete(page.startAt === start && Number.isSafeInteger(total) && page.total === total
+        && Array.isArray(page.values) && (page.values.length || total === 0) && start + page.values.length <= total);
+      for (const change of page.values) {
+        complete(hasText(change.created) && Array.isArray(change.items));
+        const items = change.items.filter(item => fieldIds.includes(item.fieldId ?? item.field));
+        const fields = items.map(item => item.field);
+        if (fields.length) {
+          latest = { at: change.created, fields };
+          const values = (side: "from" | "to") => {
+            const result: Fields = {};
+            for (const item of items) {
+              const id = item.fieldId ?? item.field;
+              if (id === "labels") {
+                const labels = item[side === "from" ? "fromString" : "toString"];
+                if (labels === null) result.labels = [];
+                else if (typeof labels === "string" && !/[,\[\]"]/.test(labels)) result.labels = labels.split(/\s+/).filter(Boolean);
+                continue;
+              }
+              const value = item[side];
+              if (value !== null && !numeric(value)) continue;
+              if (id === "priority") result.priorityId = value;
+              if (id === "resolution") result.resolutionId = value;
+              if (id === "status" && value) result.statusId = value;
+              if (/^customfield_\d+$/.test(id)) (result.selectIds ??= {})[id.slice(12)] = value;
+            }
+            return result;
+          };
+          const before = values("from"), after = values("to");
+          history?.push({ ...latest, fieldIds: items.map(item => item.fieldId ?? item.field),
+            fromStatus: before.statusId, toStatus: after.statusId, before, after });
+        }
+      }
+      start += page.values.length;
+    } while (start < total);
+    return latest;
+  }
+
+  async issues(projectId: string, ids: string[], selects: SelectField[] = [], includeUpdated = false): Promise<Issue[]> {
     valid(numeric(projectId) && ids.every(numeric) && new Set(ids).size === ids.length, "Invalid issue IDs.");
-    if (ids.length === 1) return [await this.issue(projectId, ids[0], selects)];
+    if (ids.length === 1 && !includeUpdated) return [await this.issue(projectId, ids[0], selects)];
     const fields = [...issueFields, ...selects.map(field => `customfield_${field.id}`)];
+    if (includeUpdated) fields.push("updated");
     const found: Issue[] = [];
     for (let i = 0; i < ids.length; i += 100) {
       const issueIdsOrKeys = ids.slice(i, i + 100);
@@ -295,7 +399,9 @@ export class JiraClient extends JiraHttp {
       );
       if (page.issueErrors?.length) throw new JiraError("DENIED", "Some issues could not be read.");
       complete(Array.isArray(page.issues) && page.issues.length === issueIdsOrKeys.length);
-      const byId = new Map(page.issues.map(row => [row.id, readIssue(projectId, row, selects)]));
+      const byId = new Map(page.issues.map(row => [row.id, {
+        ...readIssue(projectId, row, selects), ...(includeUpdated && { updated: row.fields.updated }),
+      }]));
       for (const id of issueIdsOrKeys) {
         const issue = byId.get(id);
         complete(issue);
@@ -305,22 +411,26 @@ export class JiraClient extends JiraHttp {
     return found;
   }
 
-  async search(projectId: string, issueTypeId: string): Promise<Issue[]> {
+  async search(projectId: string, issueTypeId: string, createdWithinDays?: number, selects: SelectField[] = []): Promise<Issue[]> {
     valid(numeric(projectId) && numeric(issueTypeId), "Project and issue type IDs are required.");
-    const jql = `project = ${projectId} AND issuetype = ${issueTypeId} ORDER BY key ASC`;
-    const found = new Map<string, Issue>();
+    valid(createdWithinDays === undefined || (Number.isSafeInteger(createdWithinDays) && createdWithinDays > 0),
+      "Choose a positive number of days.");
+    const window = createdWithinDays ? ` AND created >= "-${createdWithinDays}d"` : "";
+    const jql = `project = ${projectId} AND issuetype = ${issueTypeId}${window} ORDER BY key ASC`;
+    const found = new Map<string, Issue & { updated?: string }>();
     const seen = new Set<string>();
     let nextPageToken: string | undefined;
     for (;;) {
-      const page = await this.request<{ issues: RawIssue[]; isLast: boolean; nextPageToken?: string; warnings?: unknown[] }>(
-        route`/rest/api/3/search/jql`, { jql, fields: issueFields, maxResults: 100, nextPageToken },
+      const page = await this.request<{ issues: RawIssue[]; isLast: boolean; nextPageToken?: string; warnings?: unknown[]; warningMessages?: string[] }>(
+        route`/rest/api/3/search/jql`, { jql, fields: [...issueFields, "updated", ...selects.map(f => `customfield_${f.id}`)], maxResults: 100, nextPageToken },
       );
       complete(Array.isArray(page.issues) && typeof page.isLast === "boolean");
       complete(page.warnings === undefined || (Array.isArray(page.warnings) && page.warnings.length === 0));
+      complete(page.warningMessages === undefined || (Array.isArray(page.warningMessages) && !page.warningMessages.length));
       for (const raw of page.issues) {
-        const issue = readIssue(projectId, raw);
+        const issue = readIssue(projectId, raw, selects);
         complete(issue.fields.issueTypeId === issueTypeId && !found.has(issue.id));
-        found.set(issue.id, issue);
+        found.set(issue.id, { ...issue, updated: raw.fields.updated });
       }
       if (page.isLast) {
         complete(!page.nextPageToken);

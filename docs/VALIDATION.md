@@ -2,6 +2,48 @@
 
 Dates use UTC+8. Local assertions and live observations are recorded separately. No API tokens, tenant IDs or user profiles are needed to reproduce these steps.
 
+## 2026-12-15 · Production 2.11.0, engine 0.7.0
+
+Both existing production installations reported up to date after deployment. The private Sharing link recognized both as already installed. This check did not exercise a new installation. The following observations use the final build on one dedicated service project.
+
+On one full reload, Jira started requesting the embedded page 50.9 seconds after navigation. The workbench was visible by 69.9 seconds. Three subsequent visits from **All open** in the same loaded tab showed the saved results within 7.5, 11.4 and 10.7 seconds. These are upper bounds from browser checks on one site. The warm visits do not predict first-open performance.
+
+### Live queue checks
+
+Five temporary Jira issues shared one work type and one priority. The [billing walkthrough](JUDGE_GUIDE.md#optional-controlled-checks-in-an-authorized-test-project) used two exclusive business drafts and a fallback. All comparisons were unsaved. The first column describes the Billing rule within the project, type and unresolved scope. Urgent always selected the urgent label.
+
+| Billing rule | Live Billing count | Observations |
+| --- | --- | --- |
+| Replace billing with payments | 2 → 2 | Two left and two entered. One new gap, one restored request, one overlap and one existing gap. |
+| Accept either label | 2 → 4 | No new gap. One existing gap and two overlaps. |
+| Accept empty labels or either label without urgent | 2 → 3 | One business queue per issue. The model still found a gap for other labels at each of five priorities and 14 changes outside the selected scope or field values. |
+| Accept empty labels or any non-urgent label set | 2 → 3 | One business queue per issue. Zero modeled failures in scope. Eight cases still changed outside it. |
+| Use the preceding rule for the five priority IDs and retain the original rule for other or empty priorities | 2 → 3 | All five Jira expectations and 40 model cases passed. Zero modeled changes outside scope. |
+
+Before and after the repair, 53 JQL queries across five issues produced 265 comparisons per run, with zero differences and zero unknowns each time. The unchanged native **All open** list agreed on all five. The app reported no visible SLA cycles for the checked issue. Migration checks found no visible request types on these five directly created issues, kept request type impact unknown and included all five in the field check.
+
+After discarding edits, the app reported all five issues deleted. The refreshed ledger was empty. Each ID returned HTTP 404 and the completed ID search returned no matches. The three native filters were unchanged. The saved policy remained at revision 3 with 20 of 20 model cases passing and no Jira regression samples.
+
+### Modeled and local checks
+
+In the production simulator the narrow exception covered C1 while the clock stayed paused. Reducing the target from 120 to 10 minutes changed 105 minutes left to five minutes overdue. A missing calendar gave **Unknown**. Restoring both settings gave **Unchanged**. These results describe the built-in model. No native SLA, automation, transition, portal group or field option was changed.
+
+ESLint, type checking, build, Forge lint, 136 automated tests and 19 Playwright tests passed. Separate local checks exercised 1,408 simulation combinations and compared 12,000 generated calendar cases with a second calculation. Three browser profiles with simulated read-only Jira data and no saved policy completed the first walkthrough at widths of 1,280, 1,000 and 390 pixels. These checks provide no independent user feedback.
+
+## 2026-12-14 · Plan 2.1, engine 0.5.0
+
+The candidate was built from the working tree based on `bfbcee5`. Forge lint passed and the existing development environment received 2.12.0, then 2.13.0 with the final timing and evidence export changes. No production deployment, Jira writes or shared policy saves were made during this check.
+
+| Check | Observation |
+| --- | --- |
+| Local | ESLint, TypeScript and production build passed. Vitest passed 124 tests across five files. Playwright passed 14 tests. A separate browser probe with simulated Jira responses confirmed that evidence export reads again and keeps an unknown SLA unverified. |
+| Simulated Jira | The five billing cases exchanged both queue members while keeping the total at two. The union repair left the existing empty-label gap. Tests also covered a 53rd queue, incomplete matches, actor changes and stale native evidence. |
+| Development UI | A previously open Jira session first showed the older navigation. A refresh on 2.12.0 encountered a module fetch error once. Retry and reopening through a native queue succeeded. The final 2.13.0 reload loaded the same main, Simulation and Migrations assets as the local build (`main-BYTsQWsl.js`, `Simulation-P8VUC-fq.js`, `Migrations-BeJAymEF.js`). |
+| Model in the embedded app | Only A + B lost C1 coverage in the original example. The narrow repair restored coverage with the SLA paused. Recovery showed 105 minutes left and a due time of Monday 11:15 in Singapore. These events were simulated. |
+| Current Jira reads | The signed-in user could see three native queues. Both new pages read the onboarding request type. The project search returned no issues. Scanning General support without IDs returned an explicit warning that coverage could not be assessed. |
+
+No populated issue lookup, native edit, field migration, portal submission or SLA replay was validated against live requests on this version. There is no current accuracy estimate. The scan uses one work type and creation window at a time. The migration preview accepts one representative issue. The simulator models one SLA cycle, a daily working interval in Singapore or UTC and up to two additional rules with a 24-evaluation limit per trigger chain. JSON import covers simple creation rules with JQL and a transition or priority assignment. Historical configurations, live recalculation of existing cycles and unrestricted automation remain outside this evidence.
+
 ## 2026-12-13 · Production sharing and the 0.4.0 engine
 
 The first production deployment, 2.0.0 at `c6bff50`, was installed through the same Sharing link on two new JSM Cloud sites. The link stays private. A separate agent operated the second installation with a distinct Atlassian account outside the Forge contributor list. Both accounts were controlled by one person.

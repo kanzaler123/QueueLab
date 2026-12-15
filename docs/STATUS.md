@@ -1,6 +1,29 @@
 # QueueLab delivery status
 
-2026-12-13 UTC+8. The [plan](../QueueLab_PLAN.md) defines the gates. The [validation log](VALIDATION.md) separates local checks from Cloud observations.
+## 2026-12-15 · Production 2.11.0
+
+Both existing production installations are up to date. The [test guide](JUDGE_GUIDE.md) starts with a walkthrough that needs no project writes. The [entry draft](DEVPOST.md) and [validation log](VALIDATION.md) distinguish the live queue test from the modeled onboarding example.
+
+On a dedicated site, the Billing draft lost both members and gained two others. One request lost business coverage. The revised draft passed 40 modeled cases and five live membership checks. All five temporary issues were deleted and the saved policy and native filters were left unchanged.
+
+The Sharing link recognized both existing installations. A fresh installation of this build and an independent user trial remain unverified. Jira startup time varied. Native automation, SLA behavior and portal changes still need a separately configured test. No public entry has been submitted.
+
+## 2026-12-14 · Plan 2.1 development candidate
+
+Forge development **2.13.0** runs engine **0.5.0**. The [validation log](VALIDATION.md) separates local checks from read-only Cloud observations. Production and external sharing were unchanged.
+
+| Area | Evidence and remaining work |
+| --- | --- |
+| Diagnosis and comparison | Issue lookup, per-ID scans, multiple filter drafts, billing cases and native rechecks have local coverage. The development project had no visible issues. A populated scan and manual save, recheck and rollback remain open. |
+| Migrations | Request types loaded from Jira. Copy, group and single-select effects use modeled examples or a representative issue. Portal submissions and option changes still need controlled validation. |
+| Simulation | Four branches, three repairs, eight controls and the Singapore clock run in the embedded workbench. A browser draft retains one expectation. Native transitions, automation, SLA cycles, recovery and branch agreement still need fresh test requests. |
+| Release | [Test guide](JUDGE_GUIDE.md), [English entry](DEVPOST.md) and [private 3:06 demonstration](DEMO_SCRIPT.md) prepared. The recording shows modeled cases. |
+
+Before publication, obtain approval for production and test writes, verify the candidate through the private Sharing link on a fresh site with a non-contributor, and record false positives, misses, unknowns and configuration effort with an independent team. Keep the installation URL in the private submission field. Verify rights, entrant details, eligibility and a signed-out public YouTube viewing before submitting. Leave MCP claims out unless verified again on the candidate. See the [competition rules](https://codegeist2026.devpost.com/rules).
+
+## 2026-12-13 · Previous release
+
+The [plan](../QueueLab_PLAN.md) defines the gates. The following results belong to the earlier builds.
 
 | Package | Status | Evidence / next action |
 | --- | --- | --- |

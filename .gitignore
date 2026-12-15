@@ -2,6 +2,7 @@ node_modules/
 dist/
 .env*
 .forge/
+.codex-attachments/
 test-results/
 playwright-report/
 *.tsbuildinfo

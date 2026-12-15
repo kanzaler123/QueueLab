@@ -1,5 +1,5 @@
 import type { LoadedWorkspace, Methods, ReportResponse } from "../contracts/api";
-import type { EngineOptions, Fields, FixturePlan, Policy, Witness } from "../contracts";
+import type { EngineOptions, Fields, FixturePlan, ImpactScan, Policy, Witness } from "../contracts";
 export { template } from "../contracts/template";
 
 const local = import.meta.env.DEV && window.self === window.top;
@@ -47,8 +47,15 @@ export async function suggest(policy: Policy, queueId: string, witness: Witness)
   return engine.suggest(policy, queueId, witness);
 }
 
+export const scan = async (policy: Policy, queueId: string, jql: string, createdWithinDays?: number, extra?: Record<string, string>,
+  options?: ImpactScan["options"]) => unpack(await (await bridge())("scan", { policy, queueId, jql, createdWithinDays, extra, options }));
+export const reviewScan = async (policy: Policy, scan: ImpactScan) => unpack(await (await bridge())("reviewScan", { policy, scan }));
+export const lookup = async (key: string, flow = false, selectIds?: string[]) =>
+  unpack(await (await bridge())("lookup", { key, flow, selectIds }));
+export const migrationInputs = async (policy: Policy, requestTypes: boolean, key?: string, windowDays?: number) =>
+  unpack(await (await bridge())("migrationInputs", { policy, requestTypes, key, windowDays }));
 export const oracle = async (policy: Policy, issueIds: string[]) => unpack(await (await bridge())("oracle", { policy, issueIds }));
-export const previewFixtures = async (policy: Policy, fields?: Fields) => (await bridge())("previewFixtures", { policy, fields });
+export const previewFixtures = async (policy: Policy, fields?: Fields, swap?: boolean) => (await bridge())("previewFixtures", { policy, fields, swap });
 export const createFixture = async (plan: FixturePlan, index: number, confirmedProjectKey: string) =>
   (await bridge())("createFixture", { plan, index, confirmedProjectKey });
 export const cleanupFixture = async (runId: string, index: number, confirmDeletedKey?: string) =>

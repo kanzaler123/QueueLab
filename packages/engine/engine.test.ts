@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Domain, Fields, Policy, Queue, Truth } from "../contracts";
 import { check, checkAsync, compare, compareAsync, evaluate, referencedLabels, representsCase, suggest } from "./index";
+import { fieldMigration, requestMigration, type FieldDraft } from "./migrations";
 
 const domain: Domain = {
   project: { id: "101", key: "HELP", name: "Help desk" },
@@ -31,9 +32,58 @@ it("rejects generated repairs that exceed the candidate limit including ordering
   expect(() => suggest(p, "b", check(p).witnesses[0])).toThrow(/4096 characters/);
 });
 
+describe("Request type migration", () => {
+  const source = { id: "9", name: "Onboarding", issueTypeId: "24" };
+  const p = policy('"Request Type" = "Onboarding"', 'project = HELP AND "Request Type" in requestTypesInGroup("HELP", "Staff")');
+  const draft = { copy: true, name: "Contractor", group: "Staff", before: true, after: true };
+
+  it("keeps the source and compares the same future copy with and without a group", () => {
+    const [existing, future] = requestMigration(p, [source], source, draft);
+    expect(existing.rows.map(r => r.candidate.match)).toEqual([true, true, true, true, true]);
+    expect(future.rows.map(r => r.current.match)).toEqual([false, false, true, false, false]);
+    expect(future.rows.map(r => r.candidate.match)).toEqual([false, true, true, false, true]);
+    expect(future.rows.filter(r => r.status === "Affected").map(r => r.id)).toEqual(["group", "b"]);
+    expect(future.rows.filter(r => r.reviewList).map(r => r.id)).toEqual(["direct", "a"]);
+    expect(evaluate(p.queues[1].jql, sample, domain).match).toBe("unknown");
+  });
+
+  it("withholds predictions on unresolved references or a conflicting Jira baseline", () => {
+    const edit = { ...draft, copy: false, name: source.name, after: false };
+    const [result] = requestMigration(p, [source], source, edit, {
+      issue: { key: "HELP-5", id: "5", fields: sample }, requestTypeId: source.id,
+      queues: [{ id: "b", match: false, errors: [] }],
+    });
+    expect(result.rows.at(-1)?.status).toBe("Baseline differs");
+    expect(result.rows[1].status).toBe("Affected");
+    expect(requestMigration(p, [source], source, { ...edit, group: "Other" })[0].rows.at(-1)?.status).toBe("Needs review");
+    expect(requestMigration(p, [source], source, { ...edit, after: "unknown" })[0].rows[1].candidate.match).toBe("unknown");
+    expect(requestMigration(p, [source], source, { ...edit, name: "Renamed" })[0].rows[0].status).toBe("Needs review");
+  });
+});
+
 describe("Single-select field context", () => {
   const field = { id: "42", name: "Urgency", options: [{ id: "5", name: "High" }, { id: "6", name: "Medium" }] };
   const scoped = { ...domain, selects: [field] };
+
+  it("separates stored IDs from future defaults, required fields and disabled options", () => {
+    const p = policy("Urgency = High", "cf[42] = 5", { domain: scoped });
+    const draft: FieldDraft = { optionId: "5", name: "High", disabled: false,
+      beforeDefault: "", afterDefault: "5", beforeRequired: false, afterRequired: false };
+    const [stored, empty, omitted] = fieldMigration(p, field, draft);
+    expect(stored.rows.every(r => r.status === "Referenced · unchanged")).toBe(true);
+    expect(empty.rows[2].candidate.match).toBe(true);
+    expect(omitted.rows.every(r => r.status === "Affected")).toBe(true);
+    const disabled = fieldMigration(p, field, { ...draft, disabled: true });
+    expect(disabled[0].rows[1].candidate.match).toBe(true);
+    expect(disabled[3].rows[1].status).toBe("Creation blocked");
+    expect(fieldMigration(p, field, { ...draft, afterDefault: "", afterRequired: true })[2].after).toBe("Required field missing");
+    expect(fieldMigration(p, field, { ...draft, afterDefault: "unknown" })[2].rows[0].status).toBe("Needs review");
+    const renamed = fieldMigration(p, field, { ...draft, name: "Medium" });
+    expect(renamed[0].rows[0].status).toBe("Needs review");
+    expect(renamed[0].rows[1].candidate.match).toBe(true);
+    expect(renamed[0].rows.at(-1)?.candidate.match).toBe(true);
+    expect(field.options[0].name).toBe("High");
+  });
 
   it("resolves explicit field IDs, distinguishes missing values and excludes empty from negatives", () => {
     const medium = { ...sample, selectIds: { 42: "6" } };
@@ -400,11 +450,14 @@ describe("candidate comparison", () => {
     expect(evaluate('statusCategory != "Done"', issueOpen, richDomain).match).toBe(true);
     expect(evaluate('statusCategory != "Done"', issueDone, richDomain).match).toBe(false);
     expect(evaluate("statusCategory IN (new, indeterminate)", issueOpen, richDomain).match).toBe(true);
+    expect(evaluate("statusCategory != Done", { ...issueOpen, statusId: "999" }, richDomain).match).toBe("unknown");
+    const byStatus = policy("project = 101 AND issuetype = 24 AND status IN (10, 11)", "project = 101", { domain: richDomain });
+    expect(compare(byStatus, "a", "project = 101 AND issuetype = 24 AND statusCategory = new").safe).toBe(false);
 
     // 7 priorities * 6 statuses * 2 resolutions * 2^(4+1) = 2,688 > 2,048 -> compresses losslessly within budget!
     const largePolicy = policy(
       'project = 101 AND issuetype = 24 AND statusCategory != Done AND resolution IS NULL AND priority = 1 AND labels IN (a, b, c, d)',
-      'project = 101 AND issuetype = 24 AND statusCategory != Done AND resolution IS NULL AND NOT (priority = 1 AND labels IN (a, b, c, d))',
+      'project = 101 AND issuetype = 24 AND statusCategory != Done AND resolution IS NULL AND (priority != 1 OR labels IS EMPTY OR labels NOT IN (a, b, c, d))',
       { domain: richDomain, scope: "project = 101 AND issuetype = 24 AND statusCategory != Done AND resolution IS NULL" },
     );
     const compressed = check(largePolicy);
@@ -452,5 +505,38 @@ describe("candidate comparison", () => {
     const abort = new AbortController();
     abort.abort();
     expect((await checkAsync(cleanPolicy, { signal: abort.signal })).model.status).toBe("UNKNOWN");
+  });
+
+  it("never certifies PASS_MODEL or safe when NOT on empty values produces runtime unknowns", () => {
+    const notCoverage = check(policy("labels = vip", "NOT (labels = vip)"));
+    expect(notCoverage.model).toMatchObject({ status: "UNKNOWN", complete: false });
+    expect(notCoverage.model.unsupported.some(u => /NOT on empty values/.test(u))).toBe(true);
+
+    const explicitEmpty = check(policy("labels = vip", "NOT (labels = vip) OR labels IS EMPTY"));
+    expect(explicitEmpty.model).toMatchObject({ status: "PASS_MODEL", complete: true });
+
+    const notScope = check(policy("project = 101", "project = 101", { scope: "NOT (labels = vip)" }));
+    expect(notScope.model).toMatchObject({ status: "UNKNOWN", complete: false });
+    expect(notScope.model.unsupported.some(u => /^Scope ·/.test(u))).toBe(true);
+
+    const notExclusive = check(policy("labels IS EMPTY", "NOT (labels = vip)", {
+      coverage: false, exclusive: [["a", "b"]],
+    }));
+    expect(notExclusive.model).toMatchObject({ status: "UNKNOWN", complete: false });
+
+    const notTarget = check(policy("project = 101", "project = 101", {
+      targets: [{ queueId: "a", when: "NOT (labels = vip)", expected: true }],
+    }));
+    expect(notTarget.model).toMatchObject({ status: "UNKNOWN", complete: false });
+    expect(notTarget.model.unsupported.some(u => /^Target 1 ·/.test(u))).toBe(true);
+
+    // Inside scope priority is never null (includeEmptyPriority=false), but outside-scope priority=null hits NOT empty uncertainty
+    const scoped = policy("project = 101 AND issuetype = 24 AND priority = 7", "project = 101 AND issuetype = 24 AND priority = 8", {
+      scope: "project = 101 AND issuetype = 24",
+    });
+    const outsideNot = compare(scoped, "b", "project = 101 AND issuetype = 24 AND NOT (priority = 7)");
+    expect(outsideNot.safe).toBe(false);
+    expect(outsideNot.after.model).toMatchObject({ status: "UNKNOWN", complete: false });
+    expect(outsideNot.after.model.unsupported.some(u => /outside scope/i.test(u))).toBe(true);
   });
 });
