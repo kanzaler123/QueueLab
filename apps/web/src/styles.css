@@ -189,7 +189,7 @@ th { font-weight: 600; color: var(--muted); }
 thead, tbody, tr { border: 0; }
 .matrix, .oracle table { border-collapse: separate; border-spacing: 0; }
 .matrix td, .matrix th { min-width: 94px; text-align: center; }
-.matrix .cell { padding-inline: 6px; gap: 4px; }
+.matrix .cell { min-width: max-content; padding-inline: 3px; gap: 4px; }
 .matrix th:first-child { text-align: left; min-width: 125px; padding-left: 0; position: sticky; left: 0; background: var(--surface); }
 .matrix tr > :last-child { padding-right: 3px; }
 .matrix tbody th { width: 30%; }
