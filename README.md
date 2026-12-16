@@ -61,7 +61,7 @@ Open the URL printed by Vite in your browser. **Synthetic preview** runs complet
 
 1. Notice both sample requests pass, while the exhaustive model flags **2 of 8** generated cases failing. Select **Failed 2** to inspect the gaps.
 2. Open the **High × Unlisted** cell and inspect why each team queue excluded a request with a label outside the filters, such as `billing`.
-3. Choose **Compare change → Suggest a fix for General support → Compare candidate** to verify that both gaps close with zero out-of-scope changes and all protected VIP rules intact.
+3. Choose **Compare change → Suggest a fix for General support**. QueueLab compares the suggestion automatically. Verify that both gaps close with zero out-of-scope changes and all protected VIP rules intact.
 4. Choose **Use in draft & check** to confirm **8 of 8** cases pass.
 
 ---

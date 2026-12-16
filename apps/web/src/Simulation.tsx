@@ -79,6 +79,11 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
     : gap ? "Gap" : input.other || input.resolved ? "Control" : "Covered";
   const beforeStart = coverage(waiting, run.gap, run.allowed);
   const afterRecovery = coverage(final, run.finalGap);
+  const combinedGap = branch === 3 && current.length === 1 && beforeStart === "Gap" && [0, 1, 2].every(i => {
+    const alternatives = get(repair, i, caseId);
+    const other = alternatives[0];
+    return alternatives.length === 1 && coverage(other.waiting, other.gap, other.allowed) === "Covered";
+  });
   const tone = (value: string) => value === "Gap" ? "danger" : value === "Covered" ? "success" : value === "Unknown" ? "warning" : "info";
   const x = useMemo(() => expressions(domain, flow), [domain, flow]);
   const change = (patch: Partial<Flow>) => { setFlow({ ...flow, ...patch }); setNotice(""); setActual(undefined); };
@@ -272,11 +277,15 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
           section.scrollIntoView();
         }}>Review transitions</button>}
       </div></Notice>}
-      <div className="section-links row wrap">
-        <button onClick={() => document.getElementById("differences")?.scrollIntoView()}>View timeline</button>
-        <button onClick={() => document.getElementById("repairs")?.scrollIntoView()}>Try repairs</button>
-        <button onClick={() => document.getElementById("scenario")?.scrollIntoView()}>Edit scenario</button>
-        <button onClick={() => document.getElementById("handoff")?.scrollIntoView()}>Save or export</button>
+      {combinedGap && <p role="status"><strong>Only the combined change causes a gap before start.</strong> The request stays visible with automation or the SLA pause alone. Try a repair and check both stages.</p>}
+      <div className="row wrap">
+        <button className={!problem && current.length === 1 && (beforeStart === "Gap" || afterRecovery === "Gap") ? "primary" : ""}
+          onClick={() => document.getElementById("repairs")?.scrollIntoView()}>Try repairs</button>
+        <div className="section-links row wrap">
+          <button onClick={() => document.getElementById("differences")?.scrollIntoView()}>View timeline</button>
+          <button onClick={() => document.getElementById("scenario")?.scrollIntoView()}>Edit scenario</button>
+          <button onClick={() => document.getElementById("handoff")?.scrollIntoView()}>Save or export</button>
+        </div>
       </div>
       <div className="scroll">
         <table aria-label="Combination comparison">

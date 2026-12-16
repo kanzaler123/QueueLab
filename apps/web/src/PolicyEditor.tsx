@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Plus, Save, Play, Trash2 } from "lucide-react";
 import type { Domain, Policy, Queue, Workspace } from "../../../packages/contracts";
 import type { CompiledQuery } from "../../../packages/engine";
-import { Badge, Notice, count } from "./ui";
+import { Badge, Notice, count, queueRoles } from "./ui";
 
 type Props = {
   workspace: Workspace;
@@ -82,17 +82,28 @@ export function FirstCheck({ workspace, policy, change, loadType, submit }: Pick
   const all = workspace.policy.scope;
   const unresolved = all + " AND resolution IS EMPTY";
   const [search, setSearch] = useState("");
+  const [reviewOnly, setReviewOnly] = useState(false);
   const choices = workspace.nativeQueues.map(queue => ({
     queue, role: queues.find(q => q.id === queue.id)?.role,
     reason: compiler?.(queue.jql, domain).unsupported[0],
   }));
-  const visible = choices.filter(({ queue }) => queue.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const visible = choices.filter(({ queue, reason, role }) => (!reviewOnly || (role && reason))
+    && queue.name.toLowerCase().includes(search.trim().toLowerCase()));
   const unsupported = choices.filter(c => c.role && c.reason).length;
   const teams = queues.filter(q => q.role === "business").length;
+  const roles = Object.entries({ ...queueRoles, "": "Exclude" });
+  function choose(id: string, next: Queue["role"] | "") {
+    const updated = choices.flatMap(c => {
+      const selected = c.queue.id === id ? next : c.role;
+      return selected ? [{ ...c.queue, role: selected }] : [];
+    });
+    if (reviewOnly && !next && unsupported === 1) setReviewOnly(false);
+    change({ ...policy, queues: updated });
+  }
   return <section className="panel stack">
     <div className="row between wrap">
       <div><h2>Which queues does your team work from?</h2>
-        <p className="muted">Choose Team queue for each list someone checks. Backup and observation lists don’t count as coverage.</p>
+        <p className="muted">Mark each list your team works from as <strong>Team queue</strong>. We’ll flag requests that miss all of them.</p>
       </div>
       <div className="row wrap">
         <label>Work type
@@ -109,33 +120,33 @@ export function FirstCheck({ workspace, policy, change, loadType, submit }: Pick
         </label>
       </div>
     </div>
-    {unsupported > 0 && <Notice tone="warning">{unsupported} included {unsupported === 1 ? "filter needs" : "filters need"} review.
-      See the marked queues below. Even an observer can make the model incomplete. Exclude only queues outside this check.</Notice>}
+    {unsupported > 0 && <Notice tone="warning"><div className="row wrap">
+      <p>{unsupported} included {unsupported === 1 ? "filter needs" : "filters need"} review. Exclude a queue only if it’s outside this check.</p>
+      <button aria-pressed={reviewOnly} onClick={() => { setReviewOnly(!reviewOnly); setSearch(""); }}>
+        {reviewOnly ? "Show all queues" : "Show flagged queues"}
+      </button>
+    </div></Notice>}
     {choices.length > 6 && <input type="search" aria-label="Find a queue" placeholder="Find a queue" value={search} onChange={e => setSearch(e.target.value)} />}
     <div className="queue-picker">
       {!visible.length && <p>No queues match that name.</p>}
-      {visible.map(({ queue, role, reason }) => <div className="row between" key={queue.id}>
+      {visible.map(({ queue, role, reason }) => <div className={`row between${role === "business" ? " selected-row" : ""}`} key={queue.id}>
         <details className="grow"><summary>{queue.name}
           {reason && role && <span className="jql-hint"> · {reason}</span>}</summary>
           <code>{queue.jql || "JQL unavailable"}</code>
         </details>
-        <select aria-label={`Use of ${queue.name}`} value={role ?? ""} className={role === "business" ? "team-role" : ""}
-          onChange={event => {
-            const next = event.target.value as Queue["role"] | "";
-            const updated = choices.flatMap(c => {
-              const selected = c.queue.id === queue.id ? next : c.role;
-              return selected ? [{ ...c.queue, role: selected }] : [];
-            });
-            change({ ...policy, queues: updated });
-          }}>
-          <option value="business">Team queue</option><option value="fallback">Backup</option>
-          <option value="observer">Observe only</option><option value="">Exclude from check</option>
+        <div className="segmented" role="group" aria-label={`Role for ${queue.name}`}>
+          {roles.map(([value, title]) => <button key={value} aria-pressed={value === (role ?? "")}
+            onClick={() => choose(queue.id, value as Queue["role"] | "")}>{title}</button>)}
+        </div>
+        <select aria-label={`Use of ${queue.name}`} value={role ?? ""}
+          onChange={event => choose(queue.id, event.target.value as Queue["role"] | "")}>
+          {roles.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
         </select>
       </div>)}
     </div>
-    <div className="row between wrap">
-      <p className="muted">{teams ? `${count(teams, "team queue")} · ${queues.length} included · ${choices.length - queues.length} excluded.`
-        : "Select at least one team queue."} This check won’t save changes.</p>
+    <div className="row between check-actions">
+      <p className="muted" role="status"><strong>{teams ? `${count(teams, "team queue")} · ${queues.length} included · ${choices.length - queues.length} excluded.`
+        : "Select at least one team queue."}</strong> This check won’t save changes.</p>
       <button className="primary" disabled={!teams} onClick={() => submit(false)}><Play />Run check</button>
     </div>
   </section>;
@@ -149,8 +160,8 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
   const editQueue = (id: string, values: Partial<Queue>) =>
     update({ queues: queues.map(queue => queue.id === id ? { ...queue, ...values } : queue) });
   const native = workspace.nativeQueues.filter(q => !queues.some(existing => existing.id === q.id));
-  const invalid = policy.coverage && !teams ? "Choose a business queue for coverage."
-    : policy.requireFallback && !queues.some(q => q.role === "fallback") ? "Choose a fallback queue for visibility."
+  const invalid = policy.coverage && !teams ? "Choose at least one team queue."
+    : policy.requireFallback && !queues.some(q => q.role === "fallback") ? "Choose a backup queue."
     : exclusive.some(group => group.length < 2) ? "Select at least two queues in each exclusive group."
     : !queues.length ? "Add at least one queue to check." : "";
 
@@ -211,11 +222,11 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
           </div>)}
         </details>}
         <div className="roles">
-          <div><strong>Business · {teams}</strong><p>Team queues. Only these count for coverage.</p></div>
-          <div><strong>Fallback · {queues.filter(q => q.role === "fallback").length}</strong><p>Backup lists such as All open.</p></div>
-          <div><strong>Observer · {queues.filter(q => q.role === "observer").length}</strong><p>Monitor membership without assigning work.</p></div>
+          <div><strong>Team queue · {teams}</strong><p>Lists your team checks for work.</p></div>
+          <div><strong>Backup · {queues.filter(q => q.role === "fallback").length}</strong><p>Catch-all lists such as All open.</p></div>
+          <div><strong>Observe only · {queues.filter(q => q.role === "observer").length}</strong><p>Track matches without counting them as coverage.</p></div>
         </div>
-        {policy.coverage && !teams && <Notice tone="info">Choose Business for at least one team’s queue, then check without saving.</Notice>}
+        {policy.coverage && !teams && <Notice tone="info">Choose Team queue for at least one list, then check without saving.</Notice>}
         {!!queues.some(q => q.kind === "native") && <p className="muted">All included filters must be supported for a complete model check. Remove a queue here to exclude it from this policy only. Jira stays unchanged.</p>}
         {queues.map((queue, index) => {
           const used = [...targets, ...regressions].some(t => t.queueId === queue.id) || exclusive.some(g => g.includes(queue.id));
@@ -229,9 +240,7 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
                 : <strong className="grow">{queue.name}</strong>}
               <select className={queue.role === "business" ? "team-role" : ""} aria-label={`Role for ${displayName}`} value={queue.role}
                 onChange={event => editQueue(queue.id, { role: event.target.value as Queue["role"] })}>
-                <option value="business">Business</option>
-                <option value="fallback">Fallback</option>
-                <option value="observer">Observer</option>
+                {Object.entries(queueRoles).map(([value, title]) => <option key={value} value={value}>{title}</option>)}
               </select>
               <button className="icon remove" type="button" disabled={used} aria-label={`Remove ${displayName} from policy`}
                 title={used ? "Remove linked expectations or restrictions first" : "Remove from this policy only"}
@@ -248,9 +257,9 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
       <section className="panel stack" id="coverage">
         <h2>Coverage & visibility</h2>
         <label className="check"><input type="checkbox" checked={policy.coverage}
-          onChange={event => update({ coverage: event.target.checked })} />Require at least one business queue</label>
+          onChange={event => update({ coverage: event.target.checked })} />Each request must reach at least one team queue</label>
         <label className="check"><input type="checkbox" checked={policy.requireFallback}
-          onChange={event => update({ requireFallback: event.target.checked })} />Require fallback visibility</label>
+          onChange={event => update({ requireFallback: event.target.checked })} />Each request must also reach a backup queue</label>
         <div className="row between wrap">
           <h3>Exclusive groups</h3>
           <button type="button" onClick={() => update({ exclusive: [...exclusive, []] })}><Plus />Add group</button>
@@ -304,7 +313,7 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
       </section>
       {!workspace.canEdit && <Notice tone="info">Only project administrators can save shared policies.</Notice>}
       <div className="row wrap end panel policy-actions">
-        <span className={`grow ${invalid ? "uncertain" : "muted"}`}>{invalid || `${teams} business · ${queues.length} total · ${regressions.length} regression issues`}</span>
+        <span className={`grow ${invalid ? "uncertain" : "muted"}`}>{invalid || `${count(teams, "team queue")} · ${queues.length} total · ${count(regressions.length, "issue expectation")}`}</span>
         {dirty && <button type="button" className="subtle" onClick={discard}>Discard edits</button>}
         <button disabled={!!invalid} className={workspace.canEdit ? "" : "primary"} type="submit">
           <Play />Check without saving

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Check, CircleHelp, Download, Minus, X } from "lucide-react";
 import type { Domain, OracleReport, Truth } from "../../../packages/contracts";
-import { Badge, JiraBadge, Notice, count, labelName, priorityName, workflowName } from "./ui";
+import { Badge, JiraBadge, Notice, count, labelName, priorityName, queueRoles, workflowName } from "./ui";
 
 function answer(value: Truth) {
   return value === true ? "Match" : value === false ? "No match" : "Unknown";
@@ -64,7 +64,7 @@ export function OracleMatrix({ report, domain, exportReport }: {
         </table>
       </div>
       {issue && row && <div className="stack case-fields">
-        <h3>{row.name} · {issue.key} {row.queue && <Badge>{row.queue.kind === "native" ? "Jira" : "Draft"} · {row.queue.role}</Badge>}</h3>
+        <h3>{row.name} · {issue.key} {row.queue && <Badge>{row.queue.kind === "native" ? "Jira" : "Draft"} · {queueRoles[row.queue.role]}</Badge>}</h3>
         <code>{row.jql}</code>
         <p>{priorityName(domain, issue.fields.priorityId)} priority · Labels {labelName(issue.fields)}</p>
         <p>{workflowName(domain, issue.fields)}</p>

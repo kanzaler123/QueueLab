@@ -330,7 +330,7 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
     <div className="stack">
       <section className="panel stack lookup-panel">
         <h2>Find an issue in Jira queues</h2>
-        <p>Check all native queues visible in {domain.project.key}, including queues outside this policy.</p>
+        <p>Enter one issue to see every visible Jira queue it appears in, including queues outside this policy.</p>
         <IssueLookup start={start} draft={draft} domain={domain} />
         <SlaReview start={start} policy={policy} />
       </section>
@@ -339,6 +339,7 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
           <h2>Compare against Jira</h2>
           <Badge>Read only</Badge>
         </div>
+        <p className="muted">Check whether real issues match the queues QueueLab predicts. Use issues you can view in {domain.project.key}.</p>
         {selected && <div className="case-fields">
           <div>
             <strong>Selected model case</strong>
@@ -364,8 +365,10 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
         ? `${caseId} confirms this model case. Open Workbench to review it.`
         : "The selected model case was not confirmed by these issues."}</Notice>}
       {report && <OracleMatrix report={report} domain={domain} exportReport={() => runOracle(true)} />}
-      <section className="panel stack test-setup">
-        <div className="row between wrap"><h2>Test issue setup</h2><Badge tone="warning">Optional · Creates Jira issues</Badge></div>
+      <details className="panel test-setup" onToggle={event => {
+        if (!event.currentTarget.open) { setPreview(undefined); setProjectKey(""); }
+      }}>
+        <summary>Test issue setup <Badge tone="warning">Optional · Creates Jira issues</Badge></summary>
         <p>Use a dedicated test project. QueueLab creates Jira issues directly. Review the count, priority and labels before creating anything.</p>
         {!workspace.canCreate && <Notice tone="warning">Test issue creation is unavailable for your account. You can still check visible issues above.</Notice>}
         {selected && <div className="row between wrap case-fields">
@@ -401,7 +404,7 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
               onClick={() => create(preview)}>Create {count(preview.cases.length, "test issue")}</button>
           </div>
         </div>}
-      </section>
+      </details>
       <section className="panel stack">
         <div className="row between wrap">
           <h2>Registered test issues</h2>

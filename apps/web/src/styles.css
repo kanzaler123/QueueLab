@@ -133,16 +133,13 @@ nav button[aria-current]::after {
   background: var(--brand);
 }
 .context { margin-left: auto; }
-.tasks, .roles, .flow-strip {
+.roles, .flow-strip {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px;
   background: var(--border); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
 }
-.tasks button { border: 0; border-radius: 0; justify-content: flex-start; text-align: left; gap: 14px; padding: 14px 18px; }
-.tasks button:focus-visible { outline-offset: -3px; }
-.tasks svg { width: 21px; height: 21px; color: var(--brand); }
-.tasks span, .flow-strip > div { display: grid; gap: 2px; min-width: 0; }
-.tasks small, .flow-strip small, .roles p { font-size: 13px; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
-.tasks button:hover:not(:disabled), .selected-row, .team-role, .repair-outcome {
+.flow-strip > div { display: grid; gap: 2px; min-width: 0; }
+.flow-strip small, .roles p { font-size: 13px; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
+.selected-row, .team-role, .repair-outcome {
   background: var(--ds-background-selected, #ecf4ff); color: var(--ds-text-selected, #0c50ae);
 }
 .billing-start { gap: 20px; }
@@ -159,9 +156,12 @@ nav button[aria-current]::after {
 .roles strong, .flow-strip strong { font-size: 15px; }
 .roles > div:first-child { background: var(--ds-background-information, #eaf2ff); }
 .queue-picker { max-height: 320px; overflow-y: auto; }
-.queue-picker > div { padding: 8px 4px; border-top: 1px solid var(--border); }
+.queue-picker > div { padding: 7px 10px; border-top: 1px solid var(--border); }
 .queue-picker summary { color: inherit; }
-.queue-picker select { max-width: 50%; }
+.queue-picker select { display: none; max-width: 50%; }
+.queue-picker .segmented { flex: none; }
+.queue-picker .selected-row button[aria-pressed="true"] { color: var(--ds-text-inverse, #fff); background: var(--brand); }
+.check-actions button { flex: none; }
 .overview { border-left: 4px solid var(--fg); }
 .coverage-meter { display: block; width: 100%; height: 10px; margin-top: 5px; }
 .coverage-meter::-webkit-meter-bar { background: var(--ds-background-danger, #ffd5cc); border: none; }
@@ -176,6 +176,9 @@ nav button[aria-current]::after {
 .workbench { display: grid; grid-template-columns: minmax(0, 1.36fr) minmax(386px, 1fr); gap: 16px; align-items: start; }
 .matrix-panel { gap: 20px; }
 .matrix-panel h2 svg { color: var(--muted); width: 18px; height: 18px; }
+.matrix-panel:only-child { grid-column: 1 / -1; }
+.back-to-matrix { display: none; }
+.case-detail > .row:first-child .row { gap: 3px; margin-left: -8px; }
 .segmented { display: inline-flex; align-self: flex-start; max-width: 100%; padding: 3px; background: var(--canvas); border: 1px solid var(--border); border-radius: 7px; }
 .segmented button { min-height: 27px; background: none; border: none; font-size: 12px; padding: 3px 11px; color: var(--muted); }
 .segmented button[aria-pressed="true"] { background: var(--surface); box-shadow: 0 1px 4px #183a6529; color: var(--text); }
@@ -185,7 +188,8 @@ th, td { text-align: left; vertical-align: middle; padding: 9px 8px; border-bott
 th { font-weight: 600; color: var(--muted); }
 thead, tbody, tr { border: 0; }
 .matrix, .oracle table { border-collapse: separate; border-spacing: 0; }
-.matrix td, .matrix th { min-width: 112px; text-align: center; }
+.matrix td, .matrix th { min-width: 94px; text-align: center; }
+.matrix .cell { padding-inline: 6px; gap: 4px; }
 .matrix th:first-child { text-align: left; min-width: 125px; padding-left: 0; position: sticky; left: 0; background: var(--surface); }
 .matrix tr > :last-child { padding-right: 3px; }
 .matrix tbody th { width: 30%; }
@@ -251,6 +255,9 @@ thead, tbody, tr { border: 0; }
 .lookup-panel > details { border-top: 1px solid var(--border); padding-top: 14px; }
 .lookup-panel details .row { margin-block: 12px; align-items: end; }
 .test-setup { border-left: 4px solid var(--ds-border-warning, #e8ae3f); }
+.test-setup summary { color: var(--text); }
+.test-setup summary .badge { margin-left: 6px; }
+.test-setup > :not(summary) { margin-top: 16px; }
 .flow-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .flow-strip > div { position: relative; align-content: start; padding: 14px 20px; }
 .flow-strip > div[class] { background: var(--bg); color: var(--fg); }
@@ -310,7 +317,6 @@ dialog::backdrop, .loading { background: var(--ds-blanket, #16264255); }
   nav { gap: 14px; }
   .summary-detail { padding-left: 16px; }
   .overview { gap: 16px; }
-  .tasks button { padding: 12px; gap: 8px; }
   .migration-layout { grid-template-columns: minmax(0, 1fr); }
   .migration-layout > section:first-child { position: static; }
 }
@@ -327,11 +333,14 @@ dialog::backdrop, .loading { background: var(--ds-blanket, #16264255); }
   .workbench, .field-grid, .migrations > section:first-child { grid-template-columns: minmax(0, 1fr); }
   .flow-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .flow-strip > div:nth-child(2)::after { display: none; }
-  .tasks button { flex-direction: column; align-items: start; }
-  .tasks small { display: none; }
+  .queue-picker .segmented { display: none; }
+  .queue-picker select { display: block; }
+  .queue-picker { max-height: none; }
+  .check-actions { position: sticky; bottom: 0; background: var(--surface); border-top: 1px solid var(--border); padding-block: 10px; }
   .roles { grid-template-columns: minmax(0, 1fr); }
   .roles > div { padding: 8px 12px; }
   .matrix-panel { gap: 10px; }
+  .back-to-matrix { display: inline-flex; }
   .matrix td { padding-block: 6px; }
   .cell { min-height: 40px; }
 }
@@ -346,8 +355,6 @@ dialog::backdrop, .loading { background: var(--ds-blanket, #16264255); }
   .context .badge svg, nav svg { display: none; }
   nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 0; }
   nav button { font-size: 13px; padding-block: 6px; }
-  .tasks button { padding: 9px; font-size: 13px; line-height: 1.3; justify-content: flex-start; }
-  .tasks svg { width: 17px; height: 17px; }
   .billing-start { gap: 12px; }
   .swap { padding: 4px 9px; font-size: 15px; }
   .flow-strip > div { padding: 10px 12px; }
@@ -364,14 +371,15 @@ dialog::backdrop, .loading { background: var(--ds-blanket, #16264255); }
   .status-icon { width: 34px; height: 34px; }
   .matrix td, .matrix th, .matrix th:first-child { min-width: 80px; }
   .matrix td { padding-inline: 3px; }
-  .cell { padding-inline: 6px; gap: 4px; }
+  .oracle .cell { padding-inline: 6px; gap: 4px; }
   .matrix .axis { font-size: 11px; }
   .axis svg { width: 10px; }
   .evidence dl { grid-template-columns: 1fr; gap: 6px; }
   .policy-actions button { flex: 1; padding-inline: 6px; }
+  .heading button { padding-inline: 8px; font-size: 13px; gap: 4px; }
 }
 @media (max-height: 520px) {
-  .policy-actions, .repair-outcome, .migration-layout > section:first-child { position: static; }
+  .policy-actions, .check-actions, .repair-outcome, .migration-layout > section:first-child { position: static; }
 }
 @media (prefers-reduced-motion: reduce) {
   .spinner { animation: none; }

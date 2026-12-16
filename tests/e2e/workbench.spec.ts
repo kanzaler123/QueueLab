@@ -9,8 +9,9 @@ test("checks a gap, compares a generated candidate and saves only the draft", as
   await expect(page.getByText("6 of 8 in-scope cases passed the model check.")).toBeVisible();
   await expect(page.getByText("Passed", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Failed 2" }).click();
-  await page.getByRole("button", { name: "High priority, Unlisted labels, Gap" }).click();
-  await expect(page.getByText("Fallback only", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Next failure" }).click();
+  await expect(page.getByRole("button", { name: "High priority, Unlisted labels, Gap" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Backup only", { exact: true })).toBeVisible();
   await expect(page.locator(".overview .badge.neutral")).toHaveText("Not run");
   await expect(page.locator(".case-detail .badge.neutral").first()).toHaveText("Model only");
   await page.getByRole("button", { name: "Compare change" }).click();
@@ -18,9 +19,12 @@ test("checks a gap, compares a generated candidate and saves only the draft", as
   await expect(page.getByLabel("Queue to change")).toHaveValue("draft-general");
   await expect(page.getByRole("button", { name: "Compare candidate" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Suggest JQL" })).toBeEnabled();
-  await page.getByRole("button", { name: "Compare candidate" }).click();
   await expect(page.getByText("Resolved cases (2)")).toBeVisible();
   await expect(page.getByText("Changed outside scope (0)")).toBeVisible();
+  await page.getByRole("button", { name: "Workbench" }).click();
+  await expect(page.getByRole("button", { name: "Failed 2" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("heading", { name: "Failure 2 of 2" })).toBeVisible();
+  await page.getByRole("button", { name: "Resume comparison" }).click();
   await page.getByRole("button", { name: "Use in draft & check" }).click();
   await expect(page.getByText("8 of 8 in-scope cases passed the model check.")).toBeVisible();
   await page.getByRole("button", { name: "Policy", exact: true }).click();
@@ -86,9 +90,11 @@ test("checks team coverage from first use and accepts a visible Jira key in a po
   const run = page.getByRole("button", { name: "Run check" });
   await expect(run).toBeDisabled();
   await expect(page.getByText(/1 included filter needs review/)).toBeVisible();
-  await page.getByLabel("Use of Open requests").selectOption("business");
+  await page.getByRole("button", { name: "Show flagged queues" }).click();
+  await expect(page.getByLabel("Use of Open requests")).toHaveCount(0);
   await page.getByLabel("Use of Assigned to me").selectOption("");
   await expect(page.getByText(/1 included filter needs review/)).toHaveCount(0);
+  await page.getByLabel("Use of Open requests").selectOption("business");
   await run.click();
   await page.getByRole("button", { name: "Check unresolved only" }).click();
   await expect(page.getByText("Model checks passed")).toBeVisible();
@@ -96,7 +102,8 @@ test("checks team coverage from first use and accepts a visible Jira key in a po
   await expect(page.getByLabel("Requests to check")).toHaveValue(/resolution IS EMPTY$/);
   await page.getByLabel("Requests to check").selectOption({ label: "All, including resolved" });
   await page.getByLabel("Use of Open requests").selectOption("");
-  await page.getByLabel("Use of General support").selectOption("business");
+  await page.setViewportSize({ width: 1280, height: 750 });
+  await page.getByRole("group", { name: "Role for General support" }).getByRole("button", { name: "Team queue" }).click();
   await run.click();
   await expect(page.getByText("4 of 8 in-scope cases passed the model check.")).toBeVisible();
   await expect(page.getByText("Unsaved edits")).toBeVisible();
@@ -126,8 +133,9 @@ test("guides an empty service desk through the missed request and fixes without 
   await page.setViewportSize({ width: 390, height: 820 });
   await page.reload();
   await expect(page.getByRole("heading", { name: "Which requests could your team miss?" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Run check" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Use guided drafts" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Run check" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Use guided drafts" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Run billing example" })).toBeInViewport();
   await page.getByRole("button", { name: "Run billing example" }).click();
   const previous = page.getByRole("button", { name: "Previous", exact: true });
   const next = page.getByRole("button", { name: "Try next fix" });
@@ -153,7 +161,7 @@ test("guides an empty service desk through the missed request and fixes without 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.getByRole("button", { name: "Back to workbench" }).click();
   await expect(page.getByText("Project metadata unavailable")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Run check" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Run check" })).toHaveCount(0);
   await page.getByRole("button", { name: "Compare", exact: true }).click();
   await expect(page.getByLabel("Queue to change")).toHaveCount(0);
   await page.getByRole("button", { name: "Edit Billing example" }).click();
@@ -262,8 +270,10 @@ test("explains a combined SLA gap, compares repairs and restores a regression", 
   await page.getByRole("button", { name: "Simulate" }).click();
   const both = page.getByRole("row").filter({ has: page.getByRole("button", { name: "A + B", exact: true }) });
   await expect(both).toContainText("Gap");
+  await expect(page.getByText(/Only the combined change/)).toBeVisible();
   await expect(page.getByText(/First difference · Wait for start/)).toBeVisible();
   await page.getByRole("button", { name: "Narrow exception" }).click();
+  await expect(page.getByText(/Only the combined change/)).toHaveCount(0);
   await expect(both).toContainText("Covered");
   await expect(both).toContainText("Paused");
   await expect(page.getByText(/105 min left · Due 2026-12-14 11:15/).last()).toBeVisible();
@@ -371,6 +381,11 @@ test("previews type and field migrations while keeping stored and future cases s
   const future = page.getByRole("table", { name: /Future copy/ });
   await expect(future.getByText("Review the explicit list for the copy.")).toBeVisible();
   await expect(future.getByText("Affected")).toHaveCount(1);
+  await page.getByLabel("Changes & warnings only").check();
+  await expect(future.getByText("Affected")).toBeVisible();
+  await expect(future.getByText("Review the explicit list for the copy.")).toBeVisible();
+  await expect(page.getByRole("table", { name: "Source example" })).toContainText("No changes or warnings.");
+  await page.getByLabel("Changes & warnings only").uncheck();
   await page.getByRole("combobox", { name: "Copy in group after change" }).selectOption("false");
   await expect(future.getByText("Affected")).toHaveCount(0);
   await page.getByRole("combobox", { name: "Operation" }).selectOption("edit");
@@ -437,7 +452,7 @@ test("compares a loaded issue with its Jira baseline and clears evidence on a ne
   await page.getByRole("button", { name: "Check current group with DEMO-23" }).click();
   await expect(page.getByRole("combobox", { name: "Source in group now" })).toHaveValue("true");
   await page.getByRole("combobox", { name: "In group after change" }).selectOption("false");
-  const row = page.getByRole("row").filter({ hasText: "Staff · Policy" });
+  const row = page.getByRole("row").filter({ hasText: "Staff · Your queue" });
   await expect(row.getByText("Jira · Match")).toBeVisible();
   await expect(row.getByText("Affected")).toBeVisible();
   await input.fill("DEMO-24");
@@ -487,6 +502,10 @@ test("keeps primary comparison through scans, failures and cancellation but clea
   await scan.click();
   await expect(impact).toBeVisible();
   await expect(apply).toBeEnabled();
+  await page.getByRole("button", { name: "Adjust scan" }).click();
+  const scope = page.getByText("Work types, scope and proposed team queues");
+  await expect(page.getByLabel("Proposed scope JQL")).toBeVisible();
+  await scope.click();
   await compare.click();
   await expect(impact).toBeVisible();
   await scan.click();
@@ -499,8 +518,8 @@ test("keeps primary comparison through scans, failures and cancellation but clea
   await expect(page.getByText("Scanning visible Jira issues")).toHaveCount(0);
   await expect(impact).toHaveCount(0);
   await expect(review).toBeVisible();
-  await page.getByText("Work types, scope and proposed business queues").click();
-  for (const option of ["Other work", "All requests · fallback"]) {
+  await scope.click();
+  for (const option of ["Other work", "All requests · Backup"]) {
     const checkbox = page.getByRole("checkbox", { name: option });
     await checkbox.check();
     await expect(review).toHaveCount(0);
@@ -667,7 +686,7 @@ test("scans without IDs, filters gaps, opens native evidence and clears stale re
   await page.getByRole("button", { name: "Close" }).click();
   await page.getByLabel("Candidate JQL").fill("labels IN (billing, payments)");
   await expect(page.getByText("Impact on visible issues")).toHaveCount(0);
-  await page.getByText("Work types, scope and proposed business queues").click();
+  await page.getByText("Work types, scope and proposed team queues").click();
   await page.getByLabel("Allowed temporary absence").fill("labels = waiting");
   await page.getByText("Additional changes for this scan").click();
   await page.getByLabel("Include primary filter change").uncheck();
@@ -685,12 +704,12 @@ test("scans without IDs, filters gaps, opens native evidence and clears stale re
   await page.getByLabel("Candidate JQL").fill("labels = other");
   await page.getByRole("button", { name: "Restore local draft" }).click();
   await expect(page.getByLabel("Candidate JQL")).toHaveValue("labels IN (billing, payments)");
-  await page.getByText("Work types, scope and proposed business queues").click();
+  await page.getByText("Work types, scope and proposed team queues").click();
   await page.getByText("Additional changes for this scan").click();
   await page.getByRole("checkbox", { name: "All requests", exact: true }).check();
-  await page.getByRole("checkbox", { name: "All requests · fallback" }).check();
+  await page.getByRole("checkbox", { name: "All requests · Backup" }).check();
   await page.getByRole("button", { name: "Policy", exact: true }).click();
-  await page.getByLabel("Require fallback visibility").uncheck();
+  await page.getByLabel("Each request must also reach a backup queue").uncheck();
   await page.getByRole("button", { name: "Remove All requests from policy" }).click();
   await page.getByRole("button", { name: "Compare", exact: true }).click();
   await page.getByRole("button", { name: "Scan issues" }).click();
@@ -935,6 +954,8 @@ test("retires a previous fixture preview when a different preview fails", async 
   }));
   await page.reload();
   await page.getByRole("button", { name: "Jira checks" }).click();
+  await expect(page.getByRole("button", { name: "Preview five billing cases" })).toHaveCount(0);
+  await page.getByText("Test issue setup").click();
   await page.getByRole("button", { name: "Preview five billing cases" }).click();
   await page.getByLabel("Type DEMO to confirm").fill("DEMO");
   await expect(page.getByRole("button", { name: "Create 5 test issues" })).toBeEnabled();
@@ -1031,6 +1052,7 @@ test("removes stale Jira confirmation when the linked issue no longer represents
   await verify.click();
   await expect(page.locator("#verify-case")).toContainText("Normal priority");
   await expect(page.getByText(/DEMO-10 confirms/)).toHaveCount(0);
+  await page.getByText("Test issue setup").click();
   await expect(page.getByRole("button", { name: "Preview this case" })).toHaveCount(0);
 });
 
@@ -1145,7 +1167,7 @@ test("shows inline JQL hints, token diffs, copyable evidence, and supports NOT /
   await expect(page.getByText("8 of 8 in-scope cases passed the model check.")).toBeVisible();
 
   await page.getByRole("button", { name: "Compare", exact: true }).click();
-  await page.getByLabel("Queue to change").selectOption({ label: "General support · business" });
+  await page.getByLabel("Queue to change").selectOption({ label: "General support · Team queue" });
   const textarea = page.getByLabel("Candidate JQL");
   await textarea.fill((await textarea.inputValue()) + " ORDER BY created DESC");
   await expect(page.getByLabel("JQL token differences")).toBeVisible();

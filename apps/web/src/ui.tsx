@@ -5,6 +5,8 @@ import { AlertTriangle, Check, CheckCircle2, CircleX, Copy, Info, X } from "luci
 
 type Tone = "success" | "danger" | "warning" | "info" | "neutral";
 
+export const queueRoles = { business: "Team queue", fallback: "Backup", observer: "Observe only" };
+
 export function Badge({ tone = "neutral", children }: { tone?: Tone; children: ReactNode }) {
   return <span className={`badge ${tone}`}>{children}</span>;
 }

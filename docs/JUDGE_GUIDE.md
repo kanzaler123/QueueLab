@@ -75,7 +75,7 @@ Open the URL printed by Vite. The **Synthetic preview** badge confirms completel
 
 1. Both sample requests pass, while the exhaustive model catches **2 of 8** failing combinations (High priority without `VIP` lands only in the fallback queue).
 2. Select the **High × Unlisted** cell and expand both business queue rows to inspect the exact clauses that excluded the request.
-3. Choose **Compare change → Suggest a fix for General support → Compare candidate**. Verify **2** resolved cases, **0** out-of-scope changes, and both protected VIP expectations preserved.
+3. Choose **Compare change → Suggest a fix for General support**. In the automatic comparison, verify **2** resolved cases, **0** out-of-scope changes, and both protected VIP expectations preserved.
 4. Click **Use in draft & check**: all **8 of 8** model cases now pass.
 5. Optionally, edit the business rules to `labels IN (backup, customer)` and `labels IS EMPTY`, remove sample targets and expectations, and run without saving. The **Unlisted** row shows a gap. Replace either rule with `assignee = currentUser()` to see an **Unknown** verdict.
 
@@ -87,7 +87,7 @@ You can test QueueLab safely on any JSM project without creating tickets or edit
 
 ### Guided drafts without creating issues
 1. On **Policy**, pick a work type with at least two priorities, click **Use guided drafts**, confirm, and choose **Check without saving**. On a five-priority project, **18 of 20** model cases pass. The first priority has gaps for **Empty** and **Unlisted** labels.
-2. Select a gap and choose **Compare change → Suggest a fix for General support → Compare candidate**. Check that both gaps close and no cases change outside the selected scope.
+2. Select a gap and choose **Compare change → Suggest a fix for General support**. Check that both gaps close and no cases change outside the selected scope.
 3. Test ownership protection: keep the VIP expectations, change Priority support's label from `VIP` to `partner`, add a new business draft matching the first priority, and click **Check without saving**. Inspect the **Wrong queue** counterexample where a VIP request still has coverage yet misses its designated team. Discard edits to return to the saved policy.
 
 ### Inspecting real project data (read-only)
@@ -105,7 +105,7 @@ You can test QueueLab safely on any JSM project without creating tickets or edit
 ### Live 5-issue Billing verification
 
 1. In an empty dedicated test project, open **Policy → Use guided drafts** in a fresh tab. Keep the project and work type from **In-scope requests** and append `AND resolution IS EMPTY`. Copy that scope into **All requests** and use it as the prefix for two exclusive business drafts: **Billing** (`AND labels = billing`) and **Urgent** (`AND labels = urgent`). Remove the VIP expectations from the working draft (leave shared policy untouched).
-2. Open **Jira checks → Preview five billing cases** and confirm creation when authorized.
+2. Open **Jira checks → Test issue setup → Preview five billing cases** and confirm creation when authorized.
 3. Open **Compare**, select **Billing**, replace `billing` with `payments`, and click **Scan issues** (no IDs needed):
 
 | Issue labels | Expected live result |
@@ -132,8 +132,8 @@ AND ((priority IN (1, 2, 3, 4, 5) AND (labels IS EMPTY OR labels NOT IN (urgent)
 ### Jira acceptance run (20-issue matrix)
 
 1. Open **QueueLab** as a licensed JSM agent. Pick a work type with 2+ priorities, optional labels, editable summary, and no extra required fields.
-2. Start from **Use guided drafts** (or select native queues and assign business/fallback roles) and define your team policy rules. Saving a shared policy requires **Administer Projects**.
-3. Under **Jira checks**, either enter existing numeric issue IDs or click **Preview test matrix** to review all 20 generated combinations before confirming creation in your dedicated test project.
+2. Start from **Use guided drafts** or assign **Team queue** and **Backup** roles to native queues. Saving a shared policy requires **Administer Projects**.
+3. Under **Jira checks**, enter existing issue keys or IDs, or open **Test issue setup → Preview test matrix** to review all 20 generated combinations before confirming creation in your dedicated test project.
 4. Run Jira checks against the registered IDs (rerun if Jira indexing is still settling) and inspect local vs. live Jira agreement row by row. Export evidence privately if desired.
 5. Add regression expectations for an affected issue (first priority, empty labels → must enter General support) and a protected VIP issue (must stay in Priority support and stay out of General support). Return to **Compare** to confirm the candidate resolves all gaps with live Jira confirmation.
 6. When editing a native queue in Jira, keep the original JQL for rollback, save the verified candidate natively in Jira, and click **Reload & recheck** in QueueLab to confirm the exact saved JQL matches your reviewed policy.

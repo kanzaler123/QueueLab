@@ -21,6 +21,7 @@ function Results({ run, policy, inputs, start, draft, objectId, example, source 
   draft: TypeDraft | FieldDraft; objectId: string; source?: RequestType;
 }) {
   const [filter, setFilter] = useState("All");
+  const [reviewOnly, setReviewOnly] = useState(false);
   const [selected, setSelected] = useState("");
   const [review, setReview] = useState<{ id: string; at: string; results: string[] }>();
   const [keys, setKeys] = useState<Record<string, string>>({});
@@ -44,6 +45,8 @@ function Results({ run, policy, inputs, start, draft, objectId, example, source 
   const visible = groups.find(([name]) => name === filter)![1];
   const current = visible.find(c => c.id === selected) ?? visible[0];
   if (current) cases.unshift(current);
+  const visibleRows = cases.map(item => reviewOnly
+    ? item.rows.filter(row => row.reviewList || !row.status.toLowerCase().endsWith("unchanged")) : item.rows);
   const request = "copy" in draft;
   const field = policy.domain.selects?.find(f => f.id === objectId);
   const original = request ? source : field;
@@ -58,18 +61,23 @@ function Results({ run, policy, inputs, start, draft, objectId, example, source 
       required: draft.afterRequired, available: draft.disabled ? false : example ? true : undefined },
   };
   return <section className="panel stack">
-    <h2>Predicted membership</h2>
-    <p className="muted">Probes are example filters. Policy rows use your queues. Only loaded issues have a Jira baseline. Verify all draft results.</p>
+    <div className="row between wrap">
+      <h2>Which queues could change?</h2>
+      <label className="check"><input type="checkbox" checked={reviewOnly}
+        onChange={event => setReviewOnly(event.target.checked)} />Changes & warnings only</label>
+    </div>
+    <p className="muted">{example ? "Try a change in the draft, then select a case to see which example filters gain or lose a match."
+      : "Compare your queues and example filters separately. Only loaded Jira issues have observed results."}</p>
     <div className="migration-links" aria-label="Jump to a migration case">
       {cases.map((item, i) => {
         const affected = item.rows.filter(row => row.status === "Affected");
         const probes = affected.filter(row => row.probe).length;
-        const uncertain = item.rows.filter(row => (example || !row.probe) && ["Needs review", "Baseline differs"].includes(row.status)).length;
+        const uncertain = item.rows.filter(row => row.reviewList || ((example || !row.probe) && ["Needs review", "Baseline differs"].includes(row.status))).length;
         const creation = item.rows.find(row => row.status === "Creation blocked" || row.status === "Creation enabled")?.status;
-        const changes = example ? count(probes, "probe") + " changed" : count(affected.length - probes, "queue") + " changed";
+        const changes = example ? count(probes, "example filter") + " changed" : count(affected.length - probes, "queue") + " changed";
         return <button key={item.id} onClick={() => document.getElementById("migration-" + i)?.scrollIntoView()}>
           <span>{item.title}</span><Badge tone={creation === "Creation blocked" ? "danger" : uncertain ? "warning" : affected.length || creation ? "info" : "neutral"}>
-            {creation ?? [changes, !example && probes && count(probes, "probe"), uncertain && uncertain + " to review"].filter(Boolean).join(" · ")}
+            {creation ?? [changes, !example && probes && count(probes, "example filter"), uncertain && uncertain + " to review"].filter(Boolean).join(" · ")}
           </Badge>
         </button>;
       })}
@@ -179,8 +187,9 @@ function Results({ run, policy, inputs, start, draft, objectId, example, source 
       <div className="scroll">
         <table aria-label={item.title}>
           <thead><tr><th>Rule</th><th>Before</th><th>Draft</th><th>Impact</th></tr></thead>
-          <tbody>{item.rows.map(row => <tr key={row.id} className={row.status === "Affected" ? "selected-row" : row.status === "Creation blocked" ? "at-risk" : ""}>
-            <td><details><summary>{row.name} · {row.probe ? "Probe" : "Policy"}</summary>
+          <tbody>{!visibleRows[i].length && <tr><td colSpan={4} className="muted">{item.rows.length ? "No changes or warnings." : "No rules to compare."}</td></tr>}
+          {visibleRows[i].map(row => <tr key={row.id} className={row.status === "Affected" ? "selected-row" : row.status === "Creation blocked" ? "at-risk" : ""}>
+            <td><details><summary>{row.name} · {row.probe ? "Example filter" : "Your queue"}</summary>
               <code>{row.jql}</code>
               <p>Before · {row.current.reasons.join(" · ")}</p>
               <p>Draft · {row.candidate.reasons.join(" · ")}</p>

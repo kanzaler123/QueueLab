@@ -4,7 +4,7 @@ import * as client from "../../../packages/client";
 import { fingerprint, maxJqlLength, type CandidateResult, type Domain, type Fields, type ImpactRow, type ImpactScan, type Policy, type Witness } from "../../../packages/contracts";
 import { IssueLookup } from "./JiraChecks";
 import { JqlHint, useCompiler } from "./PolicyEditor";
-import { Badge, CopyButton, DraftButtons, JiraBadge, Notice, count, download, labelName, priorityName, workflowName, type StartTask } from "./ui";
+import { Badge, CopyButton, DraftButtons, JiraBadge, Notice, count, download, labelName, priorityName, queueRoles, workflowName, type StartTask } from "./ui";
 
 const PAGE_LIMIT = 50;
 
@@ -73,6 +73,8 @@ function Changes({ domain, result, queueName, children }: {
 }) {
   const { before, after, outsideScope, newFailures, resolved } = result;
   const outsideTotal = result.outsideScopeCount ?? outsideScope.length;
+  const incomplete = !before.model.complete || !after.model.complete || after.model.status === "UNKNOWN";
+  const modelPassed = !incomplete && after.model.status === "PASS_MODEL" && !outsideTotal;
   const failure = newFailures[0] ?? after.witnesses[0];
   const label = (fields: Fields) => [
     fields.projectId !== domain.project.id && `Project ${fields.projectId}`,
@@ -89,23 +91,26 @@ function Changes({ domain, result, queueName, children }: {
   ];
 
   return (
-    <section className="panel stack">
+    <section id="comparison-summary" className="panel stack">
       <div className="row between wrap">
         <h2>Impact on the model · {queueName} change only</h2>
         {result.jiraStatus === "JIRA_CONFIRMED" && !result.safe
           ? <Badge tone="info">Jira agrees with the prediction</Badge> : <JiraBadge status={result.jiraStatus} />}
       </div>
-      <div id="comparison-summary" className="row wrap comparison-status">
+      <div className="row wrap comparison-status" role="status">
         <span>{count(before.witnesses.length, "failing case")}</span><ArrowRight size={18} />
         <strong>{count(after.witnesses.length, "failing case")}</strong>
-        <Badge tone={after.model.status === "UNKNOWN" ? "warning" : result.safe ? "success" : "danger"}>
-          {after.model.status === "UNKNOWN" ? "Incomplete" : result.safe ? "Model checks passed" : "Needs review"}
+        <Badge tone={incomplete ? "warning" : modelPassed ? "success" : "danger"}>
+          {incomplete ? "Incomplete" : modelPassed ? "Model checks passed" : "Needs review"}
         </Badge>
       </div>
       {failure && <p><strong>{newFailures.length ? "New problem" : "Still failing"}</strong> · {label(failure.fields)} · {failure.fallbackOnly && failure.violations.some(v => v.kind === "coverage")
         ? "Only the backup list sees this request. Include it in a team’s filter."
         : failure.violations.map(v => v.message).join(" ")}</p>}
-      {[...after.model.unsupported, ...result.diagnostics].map((d, i) => <Notice key={i} tone="warning">{d}</Notice>)}
+      {[...after.model.unsupported, ...result.diagnostics].map((d, i) => <Notice key={i} tone="warning">
+        {d === "No real regression issues selected. Membership has not been verified."
+          ? "No Jira issues selected. Verify real requests before using this change." : d}
+      </Notice>)}
       {[...result.parseErrors, ...result.expectationFailures].map((d, i) => <Notice key={i} tone="danger">{d}</Notice>)}
       {outsideTotal > 0 && <Notice tone="danger">This filter changes {count(outsideTotal, "model case")} outside the selected scope or field values. Expand Changed outside scope to review them.</Notice>}
       {children}
@@ -212,17 +217,28 @@ function ImpactResults({ report, policy, start, remember, review, setReview }: {
     <details open={!!report.failedTypes}><summary>Search scope and coverage</summary>
     <p>Search complete for {types.length - (report.failedTypes ?? 0)} of {types.length} work types ·
       {report.failedTypes ? " total and unchecked count unknown" : " no truncated pages"}</p>
-    <p>Business queues · {names(policy.queues.filter(q => q.role === "business").map(q => q.id))}
+    <p>Team queues · {names(policy.queues.filter(q => q.role === "business").map(q => q.id))}
       {report.options?.business && " → " + names(report.options.business)}</p>
     {report.options?.allowAbsence && <p>Allowed absence · {report.options.allowAbsence}</p>}
     <p>Checked {rows.length} · Inconclusive {groups.Unknown.length}
       {" · "}Failed work types {report.failedTypes ?? 0} · Unchecked {report.failedTypes ? "unknown" : "0"}</p>
     <p className="muted">Policy scope · {policy.scope}{report.options?.scope && " → " + report.options.scope}</p>
     </details>
-    <p className="muted">Snapshot · {report.observedUntil}. Counts can overlap. Select an issue to check its current native queues.</p>
+    <p className="muted">Snapshot · {report.observedUntil}{!!rows.length && ". Counts can overlap. Select an issue to check its current native queues."}</p>
     {diagnostics.map((message, i) => <Notice key={i} tone="warning">{message}</Notice>)}
-    <details><summary>Apply manually and restore</summary>
-      <p>Keep this tab open. Record the native rules, apply each target in Jira, then recheck here. To roll back, restore the originals in reverse order.</p>
+    {!rows.length && <div className="row wrap">
+      <p>{report.failedTypes ? "Retry the incomplete search before drawing conclusions."
+        : report.createdWithinDays ? "Try a wider date range or a different work type."
+        : "Try another work type or check that you can view requests in this project."}</p>
+      <button onClick={() => {
+        const settings = document.getElementById("scan-settings");
+        const types = settings?.querySelector("details");
+        if (types) types.open = true;
+        settings?.scrollIntoView();
+      }}>Adjust scan</button>
+    </div>}
+    <details><summary>{rows.length ? "Apply manually and restore" : "Original and proposed filters"}</summary>
+      {!!rows.length && <p>Keep this tab open. Record the native rules, apply each target in Jira, then recheck here. To roll back, restore the originals in reverse order.</p>}
       {report.changes.map((c, i) => <div key={c.queueId}>
         <strong>{i + 1} · {names([c.queueId])}</strong>
         <p>Original <CopyButton value={c.before} label={names([c.queueId]) + " original JQL"} /></p><code>{c.before}</code>
@@ -252,9 +268,6 @@ function ImpactResults({ report, policy, start, remember, review, setReview }: {
       {review && <p>Native queues only · {review.observedAt} · {["Agrees", "Differs", "Unverified"].map(status =>
         status + " " + review.rows.filter(r => r.outcome === status).length).join(" · ")}</p>}
     </div>}
-    {!rows.length && <Notice tone={report.failedTypes ? "warning" : "info"}>
-      {report.failedTypes ? "The search was incomplete. Retry before drawing conclusions." : "No visible requests in this selection. Try a wider time range or another work type."}
-    </Notice>}
     {!!rows.length && <>
       <div className="segmented wrap" role="group" aria-label="Filter scan results">
         {Object.entries(groups).filter(([name, items]) => items.length || ["New gaps", "Rule violations", "Restored", "Unknown"].includes(name)).map(([name, items]) =>
@@ -281,14 +294,14 @@ function ImpactResults({ report, policy, start, remember, review, setReview }: {
           <Badge tone={row.outcome === "New gap" ? "danger" : row.outcome === "Unknown" ? "warning" : "neutral"}>{row.outcome}</Badge>
           {row.before.includes(change.queueId) && !row.after.includes(change.queueId) && !row.unknownAfter.includes(change.queueId) && <Badge>Removed from selected queue</Badge>}
           {row.after.includes(change.queueId) && !row.before.includes(change.queueId) && !row.unknownBefore.includes(change.queueId) && <Badge>Added to selected queue</Badge>}
-          {["New gap", "Existing gap", "Allowed absence"].includes(row.outcome) && fallback.some(q => row.after.includes(q.id)) && <Badge>Fallback only</Badge>}
-          {business.filter(q => row.after.includes(q.id)).length > 1 && <Badge>Business overlap</Badge>}
+          {["New gap", "Existing gap", "Allowed absence"].includes(row.outcome) && fallback.some(q => row.after.includes(q.id)) && <Badge>Backup only</Badge>}
+          {business.filter(q => row.after.includes(q.id)).length > 1 && <Badge>Team overlap</Badge>}
         </div>
         <div className="field-grid">
           <div><h3>Before</h3>{membership(row.before, row.unknownBefore)}</div>
           <div><h3>After</h3>{membership(row.after, row.unknownAfter)}</div>
         </div>
-        {row.individual && <details><summary>Each filter change alone · original business queues</summary>
+        {row.individual && <details><summary>Each filter change alone · original team queues</summary>
           {row.individual.map(item => <p key={item.queueId}>{names([item.queueId])} · {item.covered === "unknown" ? "Unknown"
             : item.covered ? "Covered" : "No coverage"}</p>)}
         </details>}
@@ -345,16 +358,26 @@ export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, s
   const needsTeams = !policy.queues.some(q => q.role === "business");
   const queue = policy.queues.find(q => q.id === queueId);
   const jql = draft?.jql ?? queue?.jql ?? "";
-  const setResult = (result?: CandidateResult) => setDraft({ policy, queueId, jql, settings, result, preview: scan, review });
+  const current = { policy, queueId, jql, settings, preview: scan, review };
   const update = (next: string, id = queueId) => {
-    setDraft({ policy, queueId: id, jql: next, settings: id === queueId ? settings : { ...settings, extra: {}, disabled: [] } });
+    const edited = { policy, queueId: id, jql: next, settings: id === queueId ? settings : { ...settings, extra: {}, disabled: [] } };
+    setDraft(edited);
     setOpenError(false);
+    return edited;
   };
-  const suggest = (id: string, witness: Witness) => start("Generating a candidate", async ({ signal }) => {
-    const next = await client.suggest(policy, id, witness);
-    signal.throwIfAborted();
-    if (!next) throw new Error("No supported suggestion for this queue and case. Edit the candidate JQL manually.");
-    update(next, id);
+  const compare = (id: string, witness?: Witness) => start(witness ? "Checking the suggested fix" : "Comparing queue membership", async options => {
+    let proposed: CandidateDraft = current;
+    if (witness) {
+      const next = await client.suggest(policy, id, witness);
+      options.signal.throwIfAborted();
+      if (!next) throw new Error("No suggested fix for this queue. Choose a queue below and edit its filter manually.");
+      proposed = update(next, id);
+      if (next.length > maxJqlLength || next === policy.queues.find(q => q.id === id)?.jql) return;
+    } else setDraft(current);
+    const comparison = await client.compare(policy, id, proposed.jql, options);
+    options.signal.throwIfAborted();
+    setDraft({ ...proposed, result: comparison });
+    requestAnimationFrame(() => document.getElementById("comparison-summary")?.scrollIntoView({ block: "start" }));
   });
   const active = Object.fromEntries(Object.entries(extra).filter(([id]) => !disabled.includes(id) && policy.queues.some(q => q.id === id)));
   const combined = disabled.includes(queueId) || Object.keys(active).length || options.types?.length ||
@@ -366,6 +389,7 @@ export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, s
   const actionable = result?.safe && result.after.model.complete && result.after.model.status === "PASS_MODEL" &&
     !result.parseErrors.length && !result.expectationFailures.length && (result.outsideScopeCount ?? result.outsideScope.length) === 0 &&
     result.jiraStatus !== "JIRA_DISAGREES" && result.jiraStatus !== "PENDING_INDEX";
+  const needsIssues = !synthetic && !actionable && result?.jiraStatus === "NOT_CHECKED" && !result.parseErrors.length;
 
   return (
     <div className="stack">
@@ -381,10 +405,10 @@ export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, s
         {item && <p>Selected case · <strong>{priorityName(policy.domain, item.fields.priorityId)}</strong> priority
           · Labels <strong>{labelName(item.fields)}</strong></p>}
         {!queue && item?.violations.some(v => v.kind === "coverage") && <div className="stack">
-          <h3>Which team should see this request?</h3>
+          <p>Choose the team that should see this request. QueueLab will suggest a filter and compare its impact without changing Jira.</p>
           <div className="row wrap">
             {policy.queues.filter(q => q.role === "business").map(q =>
-              <button key={q.id} onClick={() => suggest(q.id, item)}><WandSparkles />Suggest a fix for {q.name}</button>)}
+              <button key={q.id} onClick={() => compare(q.id, item)}><WandSparkles />Suggest a fix for {q.name}</button>)}
           </div>
         </div>}
         <label>Queue to change
@@ -393,7 +417,7 @@ export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, s
             update(next?.jql ?? "", next?.id ?? "");
           }}>
             <option value="">Select a queue</option>
-            {policy.queues.map(q => <option key={q.id} value={q.id}>{q.name} · {q.role}</option>)}
+            {policy.queues.map(q => <option key={q.id} value={q.id}>{q.name} · {queueRoles[q.role]}</option>)}
           </select>
         </label>
         {!queue && !item && <div className="row between wrap">
@@ -421,19 +445,12 @@ export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, s
           <div className="row wrap end">
             {jql !== queue.jql && <button className="subtle" onClick={() => update(queue.jql)}>Reset filter</button>}
             {jql.trim() && jql !== queue.jql && !actionable && <CopyButton key={jql} value={jql} label="draft JQL" text="Copy draft" />}
-            {item && item.violations.length > 0 && <button onClick={() => suggest(queueId, item)}><WandSparkles />Suggest JQL</button>}
+            {item && item.violations.length > 0 && <button onClick={() => compare(queueId, item)}><WandSparkles />Suggest JQL</button>}
             {!synthetic && <button onClick={() => document.getElementById(scan ? "scan-summary" : "scan-settings")?.scrollIntoView()}>
               {scan ? "View last scan" : "Preview live impact"}
             </button>}
-            <button className="primary" disabled={!jql.trim() || jql === queue.jql || jql.length > maxJqlLength} onClick={() => {
-              setResult(undefined);
-              start("Comparing queue membership", async options => {
-                const comparison = await client.compare(policy, queueId, jql, options);
-                options.signal.throwIfAborted();
-                setResult(comparison);
-                requestAnimationFrame(() => document.getElementById("comparison-summary")?.scrollIntoView({ block: "center" }));
-              });
-            }}><GitCompareArrows />Compare candidate</button>
+            <button className={result ? "" : "primary"} disabled={!jql.trim() || jql === queue.jql || jql.length > maxJqlLength}
+              onClick={() => compare(queueId)}><GitCompareArrows />Compare candidate</button>
           </div>
           <p className="muted">{jql === queue.jql ? "Edit the candidate filter to compare it with the original."
             : "Draft only. Comparing or copying a filter leaves your Jira queues unchanged."}</p>
@@ -442,8 +459,13 @@ export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, s
       {result && queue && <Changes result={result} domain={policy.domain} queueName={queue.name}>
         <section className="stack">
           <h2>Review & recheck · {queue.name} change only</h2>
-          {!actionable && <Notice tone="warning">Resolve the failures or incomplete checks before using this change.</Notice>}
-          {!synthetic && !actionable && result.jiraStatus === "NOT_CHECKED" && !result.parseErrors.length && <p>Scan visible issues below. Keep current membership to protect a request, or remember the proposed membership if the change is intentional. Include a request for each target condition, then compare again.</p>}
+          {!actionable && !needsIssues && <Notice tone="warning">Resolve the failures or incomplete checks before using this change.</Notice>}
+          {needsIssues &&
+            <div className="row wrap"><p className="grow">Scan visible issues, choose which should stay in or out of the queue, then compare again.</p>
+              <button className="primary" onClick={() => document.getElementById(scan ? "scan-summary" : "scan-settings")?.scrollIntoView()}>
+                {scan ? "Review scan" : "Go to Jira scan"}
+              </button>
+            </div>}
           {actionable && <p>{queue.kind === "native" ? "Copy the JQL, edit this queue in Jira, then reload to compare the saved JQL and run the policy again."
             : "Use this change in your QueueLab draft to run another check. The Jira queue configuration stays unchanged."}</p>}
           <div className="row wrap">
@@ -466,8 +488,8 @@ export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, s
                 } catch { setOpenError(true); }
               }}><ExternalLink />Open Jira queues</button>
               <button className={actionable ? "primary" : ""} onClick={() => { setDraft({ policy, queueId, jql, settings }); recheck(queueId, jql); }}><RefreshCw />Reload & recheck</button>
-            </> : <button className="primary" disabled={!actionable} onClick={() => {
-              setResult(undefined);
+            </> : <button className={actionable ? "primary" : ""} disabled={!actionable} onClick={() => {
+              setDraft(current);
               stage(queueId, jql);
             }}>Use in draft & check</button>}
           </div>
@@ -482,7 +504,7 @@ export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, s
             setOpenError(false);
           }} />
         <p>Preview all enabled changes together on {policy.domain.project.key} / {policy.domain.issueType.name}, including issues outside every queue. No IDs required.</p>
-        <details><summary>Work types, scope and proposed business queues</summary>
+        <details><summary>Work types, scope and proposed team queues</summary>
           <p>Always includes {policy.domain.issueType.name}. Select other work types to check both sides of a scope change.</p>
           {policy.domain.issueTypes?.filter(t => t.id !== policy.domain.issueType.id).map(t =>
             <label key={t.id} className="check"><input type="checkbox" checked={!!options.types?.includes(t.id)}
@@ -494,9 +516,9 @@ export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, s
           <label>Allowed temporary absence JQL (optional)<input value={options.allowAbsence ?? ""} onChange={e => {
             configure({ options: { ...options, allowAbsence: e.target.value } });
           }} /></label>
-          <p>Count as business queues after the change</p>
+          <p>Count as team queues after the change</p>
           {policy.queues.map(q => <label key={q.id} className="check"><input type="checkbox" checked={business.includes(q.id)}
-            onChange={() => configure({ options: { ...options, business: toggle(business, q.id) } })} />{q.name} · {q.role}</label>)}
+            onChange={() => configure({ options: { ...options, business: toggle(business, q.id) } })} />{q.name} · {queueRoles[q.role]}</label>)}
         </details>
         <details><summary>Additional changes for this scan</summary>
           <label className="check"><input type="checkbox" checked={!disabled.includes(queueId)}

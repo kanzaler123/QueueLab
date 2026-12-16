@@ -343,8 +343,10 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
             <div className="row between wrap heading">
               <div>
                 <div className="row wrap">
-                  <h1>{page === "Workbench" ? policy.name || "Untitled policy" : tabs.find(t => t.name === page)?.title}</h1>
-                  <Badge>{dirty ? "Unsaved edits" : policy.revision ? `v${policy.revision}` : "Draft policy"}</Badge>
+                  <h1>{page !== "Workbench" ? tabs.find(t => t.name === page)?.title
+                    : firstCheck ? "Find missed requests" : policy.name || "Untitled policy"}</h1>
+                  {(!firstCheck || dirty || page !== "Workbench") &&
+                    <Badge>{dirty ? "Unsaved edits" : policy.revision ? `v${policy.revision}` : "Draft policy"}</Badge>}
                 </div>
                 <p className="muted">{policy.domain.project.name} / {policy.domain.issueType.name}
                   {page !== "Workbench" && policy.name && policy.name !== `${policy.domain.project.key} · ${policy.domain.issueType.name}` && " · " + policy.name}
@@ -354,75 +356,77 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
                   {!!drafts && " · " + count(drafts, "queue draft")}</p>
               </div>
               {page === "Workbench" && <div className="row wrap">
-                {!firstCheck && <button onClick={() => show("Billing example")}><FlaskConical />Run billing example</button>}
+                {(!firstCheck || quickSetup) && <button className="subtle" onClick={() => show("Billing example")}><FlaskConical />Run billing example</button>}
                 {run && simplePolicy && <button onClick={() => { setRun(undefined); setCaseItem(undefined); setMessage(""); }}>
                   <SlidersHorizontal />Adjust queues & scope
                 </button>}
                 {run && <button onClick={() => check(policy, false, true)} title="Recheck current access and download JSON">
                   <Download />Export
                 </button>}
-                {quickSetup ? <button disabled={policy.domain.priorities.length < 2} onClick={() => useTemplate(policy)}>Use guided drafts</button>
-                : needsTeams && policy.queues.length ? <button className="primary" onClick={setupQueues}>
+                {run && dirty && workspace.canEdit && <button onClick={() => show("Policy")}>Review & save policy</button>}
+                {!quickSetup && !!policy.queues.length && (needsTeams ? <button className="primary" onClick={setupQueues}>
                   <SlidersHorizontal />Choose team queues
-                </button> : <button className="primary" disabled={!policy.queues.length} onClick={() => check(policy)}>
-                  <Play />Run check</button>}
+                </button> : <button className={run ? "" : "primary"} onClick={() => check(policy)}>
+                  <Play />Run check</button>)}
               </div>}
               {page === "Policy" && !synthetic && <button disabled={policy.domain.priorities.length < 2}
                 onClick={() => useTemplate(policy)}>Use guided drafts</button>}
             </div>
             {workspace.notices.map((notice, i) => <Notice key={i} tone="warning">{notice}</Notice>)}
-            {page === "Workbench" && <div className="tasks">
-              <button onClick={setupQueues}><SlidersHorizontal /><span>
-                <strong>{quickSetup ? "Edit coverage rules" : !policy.queues.length ? "Set up my queues"
-                  : dirty && workspace.canEdit ? "Review & save policy" : "Review coverage"}</strong>
-                <small>{quickSetup ? "Set scope and expectations" : needsTeams ? "Choose the lists your team checks" : count(teams, "team queue") + " in this policy"}</small>
-              </span></button>
-              <button onClick={() => show("Compare")}><GitCompareArrows /><span>
-                <strong>{candidate?.queueId ? "Resume comparison" : "Preview a change"}</strong>
-                <small>{candidate?.queueId ? policy.queues.find(q => q.id === candidate.queueId)?.name : "See which requests move or drop out"}</small>
-              </span></button>
-              {synthetic ? <button onClick={() => show("Simulate")}><Workflow /><span>
-                <strong>Explore an SLA change</strong><small>See how a paused timer hides a request</small>
-              </span></button> : <button onClick={() => {
-                show("Jira checks");
-                requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".lookup input")?.focus());
-              }}><Search /><span>
-                <strong>Find an issue</strong><small>Check where a request appears in Jira</small>
-              </span></button>}
-            </div>}
+            {page === "Workbench" && firstCheck && !quickSetup && <section className="panel billing-start row between wrap">
+              <div className="swap" aria-hidden="true">2 → 2</div>
+              <div className="grow">
+                <h2>Which requests could your team miss?</h2>
+                <p>Two requests before, two after. See which customer disappears when the Billing filter changes.</p>
+                <p className="muted">Five sample requests. No setup or changes to Jira.</p>
+              </div>
+              <button className="primary" onClick={() => show("Billing example")}><FlaskConical />Run billing example</button>
+            </section>}
             {page === "Workbench" && simplePolicy && resolvedGaps && policy.scope === workspace.policy.scope &&
               <Notice tone="info"><div className="row wrap">
                 <p>All known gaps are in resolved cases. You can limit the check if your team only handles unresolved requests.</p>
                 <button onClick={() => check({ ...policy, scope: policy.scope + " AND resolution IS EMPTY" })}>Check unresolved only</button>
               </div></Notice>}
-            {page === "Workbench" && (quickSetup ? <FirstCheck workspace={workspace} policy={policy} change={change}
-              loadType={id => load(id)} submit={() => check(policy)} />
-              : run ? <Workbench key={run.runId} policy={policy} run={run} synthetic={synthetic} caseItem={caseItem} select={setCaseItem}
+            {run && <Activity mode={page === "Workbench" ? "visible" : "hidden"}>
+              <Workbench key={run.runId} policy={policy} run={run} synthetic={synthetic} caseItem={caseItem} select={setCaseItem}
               compare={item => show("Compare", item)} verify={item => {
                 show("Jira checks", item);
-                requestAnimationFrame(() => document.getElementById("verify-case")?.scrollIntoView({ block: "center" }));
+                requestAnimationFrame(() => {
+                  const form = document.getElementById("verify-case");
+                  form?.scrollIntoView({ block: "center" });
+                  form?.querySelector("textarea")?.focus({ preventScroll: true });
+                });
               }}
               remember={item => remember(policy, item)} />
+            </Activity>}
+            {page === "Workbench" && !run && (quickSetup ? <FirstCheck workspace={workspace} policy={policy} change={change}
+              loadType={id => load(id)} submit={() => check(policy)} />
               : <section className="panel stack setup">
                 <h2>{dirty ? "Check your changes" : "Check your own queues"}</h2>
                 {!synthetic && <p>{!policy.queues.length
-                  ? "Add a draft filter or import a Jira queue to check your team’s coverage."
+                  ? workspace.nativeQueues.length ? "Add a draft filter or import a Jira queue to check your team’s coverage."
+                    : "No Jira queues are available here. Add a draft filter to try your own rules."
                   : needsTeams ? "Which queues does your team work from? Select at least one to find requests that could slip through. Backup lists don’t count as team coverage."
                   : "Run a check to find missed requests and broken rules. Your Jira queues stay unchanged."}</p>}
                 <div className="row wrap">
-                  <button onClick={() => show("Policy")}>Review policy</button>
-                  {!synthetic && <button disabled={policy.domain.priorities.length < 2}
+                  {!policy.queues.length ? <button onClick={setupQueues}>Set up my queues</button>
+                    : <button onClick={() => show("Policy")}>Review policy</button>}
+                  {!synthetic && policy.domain.priorities.length >= 2 && <button
                     onClick={() => useTemplate(policy)}>Use guided drafts</button>}
                 </div>
               </section>)}
-            {page === "Workbench" && firstCheck && <section className="panel billing-start row between wrap">
-              <div className="swap" aria-hidden="true">2 → 2</div>
-              <div className="grow">
-                <h2>Which requests could your team miss?</h2>
-                <p>Billing keeps the same count while a customer drops out. Try five sample requests without changing Jira.</p>
-              </div>
-              <button className={quickSetup ? "" : "primary"} onClick={() => show("Billing example")}><FlaskConical />Run billing example</button>
-            </section>}
+            {page === "Workbench" && <div className="section-links row wrap">
+              {quickSetup && policy.domain.priorities.length >= 2 &&
+                <button onClick={() => useTemplate(policy)}>Use guided drafts</button>}
+              {!!policy.queues.length && <>
+                <button onClick={setupQueues}><SlidersHorizontal />{quickSetup ? "Edit coverage rules" : "Review coverage"}</button>
+                <button onClick={() => show("Compare")}><GitCompareArrows />{candidate?.queueId ? "Resume comparison" : "Preview a change"}</button>
+              </>}
+              {synthetic ? <button onClick={() => show("Simulate")}><Workflow />Explore an SLA change</button> : <button onClick={() => {
+                show("Jira checks");
+                requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".lookup input")?.focus());
+              }}><Search />Find an issue</button>}
+            </div>}
             {page === "Policy" && <PolicyEditor workspace={workspace} policy={policy} change={change} dirty={dirty} note={message}
               loadType={id => load(id)} submit={save => check(policy, save)} discard={() => change(workspace.policy)} />}
             {page === "Compare" && !policy.queues.length && <section className="panel stack">
