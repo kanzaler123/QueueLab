@@ -12,6 +12,7 @@ import { PolicyEditor } from "./PolicyEditor";
 import { Workbench } from "./Workbench";
 import { Badge, Dialog, Notice, count, download, labelName, priorityName, type StartTask } from "./ui";
 
+const BillingExample = lazy(() => import("./BillingExample"));
 const Migrations = lazy(() => import("./Migrations"));
 const Simulation = lazy(() => import("./Simulation"));
 const tabs = [
@@ -22,7 +23,7 @@ const tabs = [
   { name: "Simulate", icon: Play },
   { name: "Jira checks", icon: FlaskConical },
 ] as const;
-type Page = typeof tabs[number]["name"];
+type Page = typeof tabs[number]["name"] | "Billing example";
 
 export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.load> }) {
   const [workspace, setWorkspace] = useState<Workspace>();
@@ -42,6 +43,7 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
     return fingerprint(workspace.policy) !== fingerprint(policy);
   }, [workspace?.policy, policy]);
   const synthetic = workspace?.mode === "synthetic";
+  const firstCheck = !run && !dirty && !policy?.revision;
   const native = policy?.queues.filter(q => q.kind === "native").length ?? 0;
   const drafts = (policy?.queues.length ?? 0) - native;
 
@@ -288,7 +290,9 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
             ? "QueueLab could not connect to Jira. Reload QueueLab below. If this message returns, refresh the entire Jira tab or open a Jira queue and select QueueLab again."
             : error}</Notice>}
           {message && page !== "Policy" && <Notice tone="info">{message}</Notice>}
-          {workspace && policy ? <>
+          {workspace && page === "Billing example" ? <Suspense fallback={<p>Checking billing rules…</p>}>
+            <BillingExample close={() => show("Workbench")} />
+          </Suspense> : workspace && policy ? <>
             <div className="row between wrap heading">
               <div>
                 <div className="row wrap">
@@ -300,10 +304,11 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
                   {!!drafts && " · " + count(drafts, "queue draft")}</p>
               </div>
               {page === "Workbench" && <div className="row wrap">
+                <button className={firstCheck ? "primary" : ""} onClick={() => show("Billing example")}><FlaskConical />Run billing example</button>
                 {run && <button onClick={() => check(policy, false, true)} title="Recheck current access and download JSON">
                   <Download />Export
                 </button>}
-                <button className="primary" disabled={!policy.queues.length} onClick={() => check(policy)}>
+                <button className={firstCheck ? "" : "primary"} disabled={!policy.queues.length} onClick={() => check(policy)}>
                   <Play />Run check
                 </button>
               </div>}
@@ -316,6 +321,7 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
               remember={item => remember(policy, item)} />
               : <section className="panel stack">
                 <h2>{dirty ? "Check your changes" : "Set up a policy"}</h2>
+                {firstCheck && <p>Try the billing example above to see how a queue can lose both requests and still show two. It uses sample data and leaves your policy unchanged.</p>}
                 {!synthetic && <p>{count(workspace.nativeQueues.length, "Jira queue")} visible in {policy.domain.project.key}.
                   Assign business and fallback roles, then choose which requests each queue should include.</p>}
                 <div className="row wrap">

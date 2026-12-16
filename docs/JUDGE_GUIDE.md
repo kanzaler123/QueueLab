@@ -1,16 +1,29 @@
 # QueueLab installation and test guide
 
-**Start here for Jira Service Management Cloud.** Use the installation link provided privately with the submission. The first walkthrough works in an empty service project. It requires no issue creation, shared saves, native edits, CLI or MCP setup.
+## Start here · One click after installation
 
-## Independent site installation
+1. As a site administrator, open the private installation link supplied with the entry. Select your Jira Service Management Cloud test site and Jira, review the permissions and install.
+2. As a licensed agent with Browse Projects, open a service project, even an empty one. In **Queues**, load **All open** or another native queue, then choose **QueueLab** below the queues or under **Apps**.
+3. On **Workbench**, choose **Run billing example**. The example uses simulated requests. You can skip policy setup, issue creation, CLI and MCP. **Back to workbench** returns to your own project without changing your draft.
 
-1. Sign in as an administrator of a dedicated Jira Service Management Cloud test site. A Forge contributor account, CLI and MCP connection are unnecessary.
-2. Open the [Forge Sharing](https://developer.atlassian.com/platform/forge/distribute-your-apps/#start-sharing-your-app) installation link, select the intended test site and Jira, review the permissions and install. The app needs read access to service desks and Jira work, write access for explicitly confirmed test issue operations, and app storage.
-3. Use a licensed agent with Browse Projects and Administer Projects on a dedicated service project. Create Issues is needed for create metadata. Delete Issues is also needed for managed test creation and cleanup. Review project notifications and automation before authorizing any test issue.
-4. Expand **Queues** in the project sidebar and wait for a native queue such as **All open** to load. Choose **QueueLab** below the queues or under **Apps**. Allow about a minute on first open. If loading bars persist, return to the native queue and reselect QueueLab. If a connection message appears, use its retry or reload button. Check the project name, type and priorities before proceeding.
-5. If uninstalling, [clean up](#recover-and-clean-up) first. A site administrator can remove QueueLab in **Atlassian Administration → Apps → Sites → the test site → Connected apps** and verify it is gone.
+**Billing still shows two requests. Which one lost its team?** Read the row tagged only `billing`. It moves from Billing to **Fallback only**. The other departing request stays in Urgent. Two different requests enter Billing.
 
-## First check · A missing laptop request
+| Choose a Billing rule | What to look for |
+| --- | --- |
+| **Accept both labels** | The new gap closes. The unlabeled request still has no team and two requests reach both teams. |
+| **Include empty labels** | All five samples pass. A request tagged only `refund` still misses both teams at all five priorities. |
+| **All non-urgent** | All 40 model cases pass, but eight cases outside scope change. |
+| **Limit to five priorities** | Five samples and 40 model cases pass. Zero changes outside scope. Open **Inspect Billing JQL** to see the priority guard. |
+
+The model groups unreferenced labels together. The last two comparisons group `payments` with other labels, reducing the combinations from 80 to 40. See the [separate Jira test](VALIDATION.md#live-queue-checks) for the five temporary issues. The rest of this guide is optional.
+
+## Installation details and recovery
+
+- The [Forge Sharing](https://developer.atlassian.com/platform/forge/distribute-your-apps/#start-sharing-your-app) installation requests read access to service desks and Jira work, write access for confirmed test issue operations, and app storage. Administer Projects is required for shared policy saves. Create Issues enables priority metadata. Managed test batches also require Delete Issues for cleanup. Review notifications and automation before creating test issues.
+- Allow about a minute on first open. If loading bars persist, return to a native queue and reselect QueueLab. If a connection message appears, use its retry or reload button. Check the project name, type and priorities before testing project rules.
+- If uninstalling, [clean up](#recover-and-clean-up) first. A site administrator can remove QueueLab in **Atlassian Administration → Apps → Sites → the test site → Connected apps** and verify it is gone.
+
+## Optional simulation · A missing laptop request
 
 An employee needs a laptop shipped before their first day. The equipment team watches Onboarding and Urgent. A request that only appears in All open can go unnoticed.
 
@@ -29,7 +42,7 @@ An employee needs a laptop shipped before their first day. The equipment team wa
 ## Read-only Jira checks
 
 - In **Jira checks**, enter a visible issue key and choose **Find issue**. Compare listed membership with Jira JQL. Expand the queue for its rule and **Draft a change for this issue**. Historical status replay uses current rules. The original automation and historical configuration can remain unknown.
-- In **Compare**, select a queue, enter candidate JQL and choose the creation window. Use **Additional changes for this scan** for other filters. **Scan issues** checks the selected project and work type without a list of IDs. Click each result count and open an issue key. Counts can overlap. An empty window gives no coverage verdict.
+- In **Compare**, select a queue and enter candidate JQL. **Compare candidate** tests only that change against the current policy. Use **Additional changes for this scan** and **Scan issues** to preview all enabled filters together on visible issues. Editing scan settings clears the earlier result. A combined scan provides no combined model or regression verdict. Counts can overlap. An empty window gives no coverage verdict.
 - In **Migrations**, switch off example data and **Load Jira inputs**. An optional issue key supplies a current sample. Confirm group membership with the administrator. A portal group alone cannot establish it. Check stored option IDs in the selected work type.
 - In **Simulate**, choose **Read project types** and select a request type. Confirm priorities, statuses, transition permissions, prerequisites, automation, SLA, calendar, queue filters and business requirements. Only use sanitized rule exports. Supported imports start disabled. Inspect skipped components before relying on a prediction.
 

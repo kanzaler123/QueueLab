@@ -67,7 +67,7 @@ function PagedList<T>({ items, total, render }: { items: T[]; total?: number; re
   );
 }
 
-function Changes({ domain, result }: { domain: Domain; result: CandidateResult }) {
+function Changes({ domain, result, queueName }: { domain: Domain; result: CandidateResult; queueName: string }) {
   const { before, after, outsideScope, newFailures, resolved } = result;
   const outsideTotal = result.outsideScopeCount ?? outsideScope.length;
   const label = (fields: Fields) => [
@@ -87,7 +87,7 @@ function Changes({ domain, result }: { domain: Domain; result: CandidateResult }
   return (
     <section className="panel stack">
       <div className="row between wrap">
-        <h2>Impact on the model</h2>
+        <h2>Impact on the model · {queueName} change only</h2>
         <JiraBadge status={result.jiraStatus} />
       </div>
       <div className="row wrap comparison-status">
@@ -175,6 +175,7 @@ function ImpactResults({ report, policy, start, remember, initialReview }: {
       <h2>Impact on visible issues</h2><Badge tone="info">{!review ? "JQL preview · native recheck pending"
         : review.rows.some(r => r.outcome === "Unverified") ? "Native review incomplete" : "Native lists checked"}</Badge>
     </div>
+    {report.changes.length > 1 && <p>Combined scan of {report.changes.length} filters. Model and regression checks apply only to the primary change.</p>}
     <p>{count(rows.length, "issue")} · {policy.domain.project.key} / {types.map(t => t.name).join(", ")} ·
       {report.createdWithinDays ? ` Created in the last ${report.createdWithinDays} days` : " All creation dates"}</p>
     <p>Search complete for {types.length - (report.failedTypes ?? 0)} of {types.length} work types ·
@@ -301,6 +302,8 @@ export function Candidate({ policy, draft, setDraft, scope, synthetic, item, sta
   };
   const configure = (patch: Partial<ScanSettings>) => {
     setDraft({ policy, queueId, jql, settings: { ...settings, ...patch } });
+    setCopied(false);
+    setResult(undefined);
     setScan(undefined);
   };
   const actionable = result?.safe && result.after.model.complete && result.after.model.status === "PASS_MODEL" &&
@@ -362,7 +365,7 @@ export function Candidate({ policy, draft, setDraft, scope, synthetic, item, sta
             setDraft({ policy, queueId, ...data });
             setResult(undefined); setScan(undefined); setCopied(false);
           }} />
-        <p>Compare the policy and candidate JQL on {policy.domain.project.key} / {policy.domain.issueType.name}, including issues outside every queue. No IDs required.</p>
+        <p>Preview all enabled changes together on {policy.domain.project.key} / {policy.domain.issueType.name}, including issues outside every queue. No IDs required.</p>
         <details><summary>Work types, scope and proposed business queues</summary>
           <p>Always includes {policy.domain.issueType.name}. Select other work types to check both sides of a scope change.</p>
           {policy.domain.issueTypes?.filter(t => t.id !== policy.domain.issueType.id).map(t =>
@@ -425,9 +428,9 @@ export function Candidate({ policy, draft, setDraft, scope, synthetic, item, sta
       </section>}
       {scan && <ImpactResults key={scan.runId} report={scan} policy={policy} start={start} remember={remember} initialReview={review} />}
       {result && queue && <>
-        <Changes result={result} domain={policy.domain} />
+        <Changes result={result} domain={policy.domain} queueName={queue.name} />
         <section className="panel stack">
-          <h2>Review & recheck</h2>
+          <h2>Review & recheck · {queue.name} change only</h2>
           {!actionable && <Notice tone="warning">Resolve the failures or incomplete checks before using this change.</Notice>}
           {!synthetic && !actionable && <p>In Policy, add regression issues for the affected cases and each target condition. Return to Compare and check again before saving.</p>}
           <p>{queue.kind === "native" ? "Copy the JQL, edit this queue in Jira, then reload to compare the saved JQL and run the policy again."

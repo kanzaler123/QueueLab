@@ -6,7 +6,9 @@ QueueLab is an Atlassian Forge app for Jira Service Management Cloud. Service de
 
 Built for [Codegeist 2026](https://codegeist2026.devpost.com/) in the **Apps for Business Teams** category. The [production release](docs/STATUS.md) includes Simulate, Migrations and issue scans. The local preview uses synthetic data.
 
-Start with **Simulate** to see how two changes can hide an onboarding request without changing its queue. Compare the three repairs and check whether the SLA stays paused. Open **Migrations** for request type and single-select examples. In Jira, use **Jira checks** to find a specific issue or **Compare → Scan issues** to find gaps without supplying IDs.
+Start with **Workbench → Run billing example**. Billing still shows two requests, but both original requests leave and one loses its only team queue. Compare five rules using simulated data without changing your project or draft. The [Jira validation log](docs/VALIDATION.md#live-queue-checks) covers the separate live test.
+
+Use **Simulate** for the onboarding and SLA example or **Migrations** for request type and single-select examples. In Jira, use **Jira checks** to find a specific issue or **Compare → Scan issues** to find gaps without supplying IDs.
 
 [Try it locally](#try-it-locally) · [Install and test in Jira](docs/JUDGE_GUIDE.md) · [Validation results](docs/VALIDATION.md)
 
