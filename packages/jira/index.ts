@@ -387,7 +387,8 @@ export class JiraClient extends JiraHttp {
   }
 
   async issues(projectId: string, ids: string[], selects: SelectField[] = [], includeUpdated = false): Promise<Issue[]> {
-    valid(numeric(projectId) && ids.every(numeric) && new Set(ids).size === ids.length, "Invalid issue IDs.");
+    const byKey = ids.every(id => hasText(id) && /^[A-Z][A-Z0-9_]*-[1-9]\d*$/.test(id));
+    valid(numeric(projectId) && (byKey || ids.every(numeric)) && new Set(ids).size === ids.length, "Invalid issue keys or IDs.");
     if (ids.length === 1 && !includeUpdated) return [await this.issue(projectId, ids[0], selects)];
     const fields = [...issueFields, ...selects.map(field => `customfield_${field.id}`)];
     if (includeUpdated) fields.push("updated");
@@ -399,7 +400,7 @@ export class JiraClient extends JiraHttp {
       );
       if (page.issueErrors?.length) throw new JiraError("DENIED", "Some issues could not be read.");
       complete(Array.isArray(page.issues) && page.issues.length === issueIdsOrKeys.length);
-      const byId = new Map(page.issues.map(row => [row.id, {
+      const byId = new Map(page.issues.map(row => [byKey ? row.key : row.id, {
         ...readIssue(projectId, row, selects), ...(includeUpdated && { updated: row.fields.updated }),
       }]));
       for (const id of issueIdsOrKeys) {

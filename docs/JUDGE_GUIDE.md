@@ -18,7 +18,7 @@ Welcome! You can evaluate QueueLab's core value in **under 2 minutes** with zero
 1. As a site administrator, open the private Forge Sharing installation link supplied with the Codegeist submission. Select your Jira Service Management Cloud test site, review the requested Forge scopes, and install.
 2. As a licensed JSM agent with **Browse Projects**, open any service project—even a brand-new empty one. In **Queues**, open **All open** (or any native queue), then select **QueueLab** in the sidebar or under **Apps**.
    - *Tip: First-time Forge initialization in Jira Cloud can take up to a minute. If loading bars linger on initial open, click any native queue and select **QueueLab** again.*
-3. On **Workbench**, click **Run billing example**. This zero-setup onboarding walkthrough runs immediately with zero issue creation and zero changes to your project or drafts. Click **Back to workbench** anytime to switch directly into your live JSM project queues, policies, and Jira checks.
+3. On **Workbench**, click **Run billing example**. Choose **Edit & compare** on any rule, change the filter and click **Compare candidate**. You can **Try suggested fix** and **Restore my filter** without changing your project or its drafts. **Compare my queues** returns to your project.
 
 ### What to look for: "Same count, different requests"
 
@@ -74,10 +74,10 @@ npm run dev
 Open the URL printed by Vite. The **Synthetic preview** badge confirms completely offline local execution (policy drafts use tab session storage; simulations use local browser storage):
 
 1. Both sample requests pass, while the exhaustive model catches **2 of 8** failing combinations (High priority without `VIP` lands only in the fallback queue).
-2. Select the **High × OTHER** cell and expand both business queue rows to inspect the exact clauses that excluded the request.
-3. Choose **Compare change → General support → Suggest JQL → Compare candidate**. Verify **2** resolved cases, **0** out-of-scope changes, and both protected VIP expectations preserved.
+2. Select the **High × Unlisted** cell and expand both business queue rows to inspect the exact clauses that excluded the request.
+3. Choose **Compare change → Suggest a fix for General support → Compare candidate**. Verify **2** resolved cases, **0** out-of-scope changes, and both protected VIP expectations preserved.
 4. Click **Use in draft & check**: all **8 of 8** model cases now pass.
-5. *Optional fail-closed check:* Edit the business rules to `labels IN (backup, customer)` and `labels IS EMPTY`, remove sample targets/expectations, and run without saving—`OTHER` alone is immediately flagged as a gap. Replace either rule with `assignee = currentUser()` to see QueueLab fail closed with an explicit `Unknown` verdict instead of guessing.
+5. Optionally, edit the business rules to `labels IN (backup, customer)` and `labels IS EMPTY`, remove sample targets and expectations, and run without saving. The **Unlisted** row shows a gap. Replace either rule with `assignee = currentUser()` to see an **Unknown** verdict.
 
 ---
 
@@ -86,8 +86,8 @@ Open the URL printed by Vite. The **Synthetic preview** badge confirms completel
 You can test QueueLab safely on any JSM project without creating tickets or editing native queues:
 
 ### Guided drafts without creating issues
-1. On **Policy**, pick a work type with at least two priorities, click **Use guided drafts**, confirm, and choose **Check without saving**. On a five-priority project, **18 of 20** model cases pass—immediately flagging the two first-priority gaps (empty labels and `OTHER`).
-2. Select a gap → **Compare change → General support → Suggest JQL → Compare candidate**. QueueLab resolves both gaps with zero out-of-scope side effects, while clearly keeping live Jira verification distinct until regression issues are selected.
+1. On **Policy**, pick a work type with at least two priorities, click **Use guided drafts**, confirm, and choose **Check without saving**. On a five-priority project, **18 of 20** model cases pass. The first priority has gaps for **Empty** and **Unlisted** labels.
+2. Select a gap and choose **Compare change → Suggest a fix for General support → Compare candidate**. Check that both gaps close and no cases change outside the selected scope.
 3. Test ownership protection: keep the VIP expectations, change Priority support's label from `VIP` to `partner`, add a new business draft matching the first priority, and click **Check without saving**. Inspect the **Wrong queue** counterexample where a VIP request still has coverage yet misses its designated team. Discard edits to return to the saved policy.
 
 ### Inspecting real project data (read-only)
@@ -118,7 +118,7 @@ You can test QueueLab safely on any JSM project without creating tickets or edit
 
 4. Step through the repairs:
    - `labels IN (billing, payments)` closes the new gap while leaving 1 existing gap and 2 overlaps.
-   - `AND (labels IS EMPTY OR (labels IN (billing, payments) AND labels NOT IN (urgent)))` covers all 5 live issues—click **Compare candidate** and open **All candidate failures** to see the exhaustive model still catching unreferenced labels (`OTHER`).
+   - `AND (labels IS EMPTY OR (labels IN (billing, payments) AND labels NOT IN (urgent)))` covers all 5 live issues. Click **Compare candidate** and open **All candidate failures** to see the gaps for **Unlisted** labels.
    - Apply the priority-guarded final rule (substituting your project's priority IDs):
 
 ```jql

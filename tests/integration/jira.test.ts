@@ -170,9 +170,11 @@ describe("Jira caller and scope", () => {
   it("reorders bulk reads and refuses partial issue access", async () => {
     const { client } = scripted(
       { issues: [issue("2"), issue("9")], issueErrors: [] },
+      { issues: [issue("2"), issue("9")], issueErrors: [] },
       { issues: [issue("2")], issueErrors: [{ id: "9" }] },
     );
     expect((await client.issues("37", ["9", "2"])).map(i => i.id)).toEqual(["9", "2"]);
+    expect((await client.issues("37", ["INC-9", "INC-2"])).map(i => i.id)).toEqual(["9", "2"]);
     await expect(client.issues("37", ["9", "2"])).rejects.toMatchObject({ code: "DENIED" });
   });
 

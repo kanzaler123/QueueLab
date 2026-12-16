@@ -317,6 +317,16 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     expect(storage.size).toBe(0);
   });
 
+  it("resolves visible issue keys for the current project and work type only", async () => {
+    const read = vi.spyOn(JiraClient.prototype, "issues").mockResolvedValue([
+      { id: "85", key: "HD-7", fields: { projectId: "74", issueTypeId: "6" } },
+    ]);
+    const keys = ["HD-7"];
+    expect(await invoke("resolveIssueKeys", { keys, issueTypeId: "6" })).toEqual(["85"]);
+    expect(read).toHaveBeenCalledWith("74", keys);
+    await expect(invoke("resolveIssueKeys", { keys, issueTypeId: "7" })).rejects.toThrow(/work type/);
+  });
+
   it("checks an issue key across native queues even when a draft omits them", async () => {
     await invoke("save", { policy: await guided() });
     const issue = { id: "85", key: "HD-85", fields: { projectId: "74", issueTypeId: "6", priorityId: "9" } };

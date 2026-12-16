@@ -4,7 +4,7 @@ import { fingerprint, type Fields, type Policy, type QueueLookup, type RequestTy
 import { engineVersion } from "../../../packages/contracts/run";
 import { branches, buildStatusNames, compareFlow, controls, demoDomain, expressions, initialFlow, repairs, replay, simulateMatrix, type Flow, type FlowSnapshot, type Repair, type Step } from "../../../packages/engine/flow";
 import { FlowEditor } from "./FlowEditor";
-import { Badge, Notice, download, type StartTask } from "./ui";
+import { Badge, CopyButton, Notice, SettingsTable, download, priorityName, workflowName, type StartTask } from "./ui";
 
 const answer = (hit: Truth) => hit === "unknown" ? "Unknown" : hit ? "Yes" : "No";
 const labelSet = (list: string[]) => [...new Set(list.map(l => l.toLowerCase()))].sort();
@@ -17,19 +17,19 @@ type Expected = { input: string; repair: Repair; branch: number; result: string;
 type Saved = { flow: Flow; type: RequestType; expected?: Expected | Expected[]; version: string; domain: string;
   original?: FlowSnapshot; disabled?: string[]; selection?: Pick<Expected, "input" | "branch" | "repair"> };
 
-function Timeline({ title, steps }: { title: string; steps: Step[] }) {
-  return <div className="stack">
+function Timeline({ title, steps, first, domain }: { title: string; steps: Step[]; first?: Step; domain: Policy["domain"] }) {
+  return <div className="stack timeline">
     <h3>{title}</h3>
-    {steps.map((s, i) => <details key={i} className="change-row" open={!!s.error}>
+    {steps.map((s, i) => <details key={i} className={s === first ? "change-row divergence" : "change-row"} open={s === first || (!!s.error && s.error !== steps[i - 1]?.error)}>
       <summary>{s.event} · {s.state} · {s.cycle}</summary>
       <p>{s.at.replace("T", " ")} · {timer(s)}</p>
       <p>{s.detail}</p>
       <details><summary>Evaluated conditions · modeled</summary>
         {s.conditions.map((condition, j) => <code key={j}>{answer(condition.match)} · {condition.jql}</code>)}
       </details>
-      <p>Priority #{s.priority} · Labels {s.labels.join(", ") || "Empty"}</p>
-      {Object.entries(s.selectIds ?? {}).map(([id, value]) => <p key={id}>cf[{id}] · {value ?? "Empty"}</p>)}
-      <p>Onboarding {answer(s.onboarding)} · Urgent {answer(s.urgent)} · All open {answer(s.overview)}</p>
+      <p>Priority · {priorityName(domain, s.priority)} · Labels {s.labels.join(", ") || "Empty"}</p>
+      {s.selectIds && <p>{workflowName(domain, { selectIds: s.selectIds })}</p>}
+      <p>{domain === demoDomain ? "Onboarding" : "Primary"} {answer(s.onboarding)} · Urgent {answer(s.urgent)} · All open {answer(s.overview)}</p>
       {s.reasons.map((reason, j) => <p key={j}>{reason}</p>)}
       {s.error && <Notice tone="warning">{s.error}</Notice>}
     </details>)}
@@ -39,7 +39,7 @@ function Timeline({ title, steps }: { title: string; steps: Step[] }) {
 type Props = { policy: Policy; synthetic: boolean; scope: string; start: StartTask };
 
 export default function Simulation({ policy, synthetic, scope, start }: Props) {
-  const [types, setTypes] = useState<RequestType[]>([]);
+  const [types, setTypes] = useState<RequestType[]>();
   const [type, setType] = useState<RequestType>();
   const domain = type ? policy.domain : demoDomain;
   const [flow, setFlow] = useState(() => initialFlow(demoDomain));
@@ -71,6 +71,15 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
   const get = (r: Repair, b: number, id: string) => matrix[repairs.indexOf(r)][b][controls.findIndex(c => c.id === id)];
   const current = get(repair, branch, caseId);
   const run = current[0];
+  const { waiting, final } = run;
+  const problem = current.length === 1 && (waiting.error || final.error);
+  const teamName = type ? policy.queues.find(q => q.id === flow.queueSources?.queue?.id)?.name ?? "Primary" : "Onboarding";
+  const urgentName = type ? policy.queues.find(q => q.id === flow.queueSources?.urgent?.id)?.name ?? "Urgent" : "Urgent";
+  const coverage = (s: Step, gap: boolean, allowed = false) => s.error ? "Unknown" : allowed ? "Allowed absence"
+    : gap ? "Gap" : input.other || input.resolved ? "Control" : "Covered";
+  const beforeStart = coverage(waiting, run.gap, run.allowed);
+  const afterRecovery = coverage(final, run.finalGap);
+  const tone = (value: string) => value === "Gap" ? "danger" : value === "Covered" ? "success" : value === "Unknown" ? "warning" : "info";
   const x = useMemo(() => expressions(domain, flow), [domain, flow]);
   const change = (patch: Partial<Flow>) => { setFlow({ ...flow, ...patch }); setNotice(""); setActual(undefined); };
   const signature = (r: Repair, b: number, id: string, saved?: Expected) => {
@@ -212,28 +221,28 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
     setObservations([...observations.filter(o => o.code !== code || o.stage !== stage || o.config !== config), next]);
   };
   return <div className="stack">
-    <section className="panel stack">
+    <section id="branches" className="panel stack">
       <div className="row between wrap">
-        <h2>Will the equipment team see the request?</h2><Badge tone="info">{type ? "Project metadata · modeled events" : "Onboarding example"}</Badge>
+        <h2>{type ? `Which team sees “${type.name}”?` : "Will the equipment team see the request?"}</h2><Badge tone="info">{type ? "Project metadata · modeled events" : "Onboarding example"}</Badge>
       </div>
-      <p>A moves advance requests to waiting. B pauses the SLA there. All open is an overview. Only Onboarding and Urgent count for coverage.</p>
+      <p>Compare automation (A) and an SLA pause (B), alone or together. Only {teamName} and {urgentName} count for coverage.</p>
       {!synthetic && <div className="row wrap">
         <button onClick={() => start("Loading request types", async ({ signal }) => {
           const data = await client.migrationInputs(policy, true);
           signal.throwIfAborted();
           const list = data.requestTypes.filter(t => t.issueTypeId === policy.domain.issueType.id);
-          if (!list.length) throw new Error("No request types visible for this work type.");
           setTypes(list);
         })}>Read project types</button>
         <label>Request type<select value={type?.id ?? ""} onChange={e => {
-          const t = types.find(item => item.id === e.target.value);
+          const t = types?.find(item => item.id === e.target.value);
           setType(t); setFlow(initialFlow(t ? policy.domain : demoDomain, t)); setExpected([]); clear();
           setOriginal(undefined); setDisabled([]); setFilter("All");
         }}>
-          <option value="">Built-in example</option>{types.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+          <option value="">Built-in example</option>{types?.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select></label>
+        {types && !types.length && <Notice tone="info">No request types are visible for {policy.domain.issueType.name}. Choose another work type in Policy or continue with the built-in example.</Notice>}
       </div>}
-      {type && <Notice tone="warning">Check project metadata and selected policy filters against Jira. Confirm workflow permissions, automation, timer and field defaults below.</Notice>}
+      {type && !problem && <Notice tone="warning">These are modeled events. Check the selected filters, automation, timer and field defaults against Jira.</Notice>}
       <div className="row between wrap">
         <label>Input<select value={caseId} onChange={e => { setCase(e.target.value); clear(); }}>
           {controls.map(c => <option key={c.id} value={c.id}>{c.id} · {c.name}</option>)}
@@ -243,21 +252,47 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
         <label className="check"><input type="checkbox" checked={branches[branch].b}
           onChange={() => { setBranch(branch ^ 2); clear(); }} />B · SLA pause</label>
       </div>
+      {current.length > 1 ? <Notice tone="warning">Order dependent · Compare the timelines for all {current.length} possible outcomes.</Notice> :
+        <div className="flow-strip" aria-live="polite">
+          <div><small>{branches[branch].name} · {repair}</small><strong>{waiting.state}</strong></div>
+          <div><small>{flow.metric}</small><strong>{waiting.error ? "Unverified" : waiting.cycle}</strong>
+            {!waiting.error && waiting.clock && <><progress max={flow.calendar.goal} value={Math.max(0, flow.calendar.goal - waiting.clock.remaining)}
+              aria-label="Working minutes used" /><small>{timer(waiting)}</small></>}</div>
+          <div className={tone(beforeStart)}><small>Before start</small><strong>{beforeStart}</strong>
+            <small>{teamName} · {answer(waiting.onboarding)} / {urgentName} · {answer(waiting.urgent)}</small></div>
+          <div className={tone(afterRecovery)}><small>After recovery</small><strong>{afterRecovery}</strong>{!final.error && <small>{timer(final)}</small>}</div>
+        </div>}
+      {problem && <Notice tone="warning"><div className="row wrap">
+        <p>{problem === "Transition permission or validator unknown"
+          ? "Coverage is unknown until you confirm the workflow transitions and their permissions with an administrator."
+          : problem}</p>
+        {/transition/i.test(problem) && <button onClick={() => {
+          const section = document.getElementById("workflow-transitions") as HTMLDetailsElement;
+          section.open = true;
+          section.scrollIntoView();
+        }}>Review transitions</button>}
+      </div></Notice>}
+      <div className="section-links row wrap">
+        <button onClick={() => document.getElementById("differences")?.scrollIntoView()}>View timeline</button>
+        <button onClick={() => document.getElementById("repairs")?.scrollIntoView()}>Try repairs</button>
+        <button onClick={() => document.getElementById("scenario")?.scrollIntoView()}>Edit scenario</button>
+        <button onClick={() => document.getElementById("handoff")?.scrollIntoView()}>Save or export</button>
+      </div>
       <div className="scroll">
         <table aria-label="Combination comparison">
-          <thead><tr><th>Changes</th><th>Status</th><th>SLA</th><th>Onboarding</th><th>Urgent</th><th>Coverage before start</th><th>After recovery</th></tr></thead>
+          <thead><tr><th>Changes</th><th>Status</th><th>SLA</th><th>{teamName}</th><th>{urgentName}</th><th>Coverage before start</th><th>After recovery</th></tr></thead>
           <tbody>{branches.map((b, i) => {
             const results = get(repair, i, caseId);
             const { waiting: s, final, gap, allowed, finalGap } = results[0];
-            return <tr key={b.name}><td><button className={branch === i ? "primary" : ""} aria-pressed={branch === i}
+            return <tr key={b.name} className={branch === i ? "selected-row" : ""}><td><button className={branch === i ? "primary" : ""} aria-pressed={branch === i}
               onClick={() => { setBranch(i); clear(); }}>{b.name}</button></td>
               {results.length > 1 ? <td colSpan={6}>Order dependent · {results.length} outcomes</td> : <>
-                <td>{s.state}</td><td>{s.cycle}</td><td>{answer(s.onboarding)}</td><td>{answer(s.urgent)}</td>
+                <td>{s.state}</td><td>{s.error ? "Unverified" : s.cycle}</td><td>{answer(s.onboarding)}</td><td>{answer(s.urgent)}</td>
                 <td><Badge tone={s.error ? "warning" : gap && !allowed ? "danger" : "neutral"}>
-                  {s.error ? "Unknown" : allowed ? "Allowed absence" : gap ? "Gap" : input.other || input.resolved ? "Control" : "Covered"}
+                  {coverage(s, gap, allowed)}
                 </Badge></td>
                 <td><Badge tone={final.error ? "warning" : finalGap ? "danger" : "neutral"}>
-                  {final.error ? "Unknown" : finalGap ? "Gap" : input.other || input.resolved ? "Control" : "Covered"}
+                  {coverage(final, finalGap)}
                 </Badge></td>
               </>}
             </tr>;
@@ -279,7 +314,7 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
         <label className="check"><input type="checkbox" checked={o.enabled}
           onChange={() => setDisabled(o.enabled ? [...disabled, o.name] : disabled.filter(n => n !== o.name))} />{o.name}</label>
         <details><summary>{o.id} · Original and proposed settings</summary>
-          <div className="field-grid"><code>{JSON.stringify(o.before)}</code><code>{JSON.stringify(o.after)}</code></div>
+          <SettingsTable before={o.before} after={o.after} />
           <p>{caseId} · This change alone · {o.alone[index].result} · Without this change · {o.without[index].result}</p>
         </details>
       </div>)}
@@ -300,29 +335,31 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
           return <p key={stage}>SLA {stage === "waiting" ? "before start" : "after recovery"} · {from.cycle} · {timer(from)} → {to.cycle} · {timer(to)}</p>;
         })}
       <div className="field-grid">
-        {comparison.baseline[index].map((v, i) => <Timeline key={"b" + i} title={"Captured · " + caseId} steps={v.steps} />)}
-        {comparison.combined[index].map((v, i) => <Timeline key={"c" + i} title={"Enabled changes · " + caseId} steps={v.steps} />)}
+        {comparison.baseline[index].map((v, i) => <Timeline key={"b" + i} domain={domain} title={"Captured · " + caseId} steps={v.steps} />)}
+        {comparison.combined[index].map((v, i) => <Timeline key={"c" + i} domain={domain} title={"Enabled changes · " + caseId} steps={v.steps} />)}
       </div>
       <p>Apply the enabled settings in the order shown. To roll back, restore the original settings in reverse order.</p>
     </section>}
-    <section className="panel stack">
+    <section id="differences" className="panel stack">
       <h2>What changed?</h2>
       {current.length > 1 && <Notice tone="warning">Execution order changes the result. Review every outcome.</Notice>}
       {current.map((v, i) => {
         const ref = repair === "Original" ? branches[0] : branches[branch];
         const reference = replay(domain, flow, input, ref.a, ref.b, "Original", v.order);
+        let counterpart: Step | undefined;
         const first = v.steps.find((s, index) => {
           const occurrence = v.steps.slice(0, index).filter(t => t.event === s.event && t.at === s.at).length;
           const other = reference.steps.filter(t => t.event === s.event && t.at === s.at)[occurrence] ??
             reference.steps.filter(t => t.at <= s.at).at(-1);
-          return !other || fingerprint([outcome(other), other.selectIds]) !== fingerprint([outcome(s), s.selectIds]);
+          counterpart = other;
+          return !other || fingerprint([outcome(other), other.selectIds, other.clock]) !== fingerprint([outcome(s), s.selectIds, s.clock]);
         });
         return <div className="stack" key={i}>
         {current.length > 1 && <h3>Rule order · {v.order.map(n => n ? flow.extra[n - 1].name : "A").join(" → ")}</h3>}
         <p>{first ? "First difference · " + first.event + " · " + first.at.replace("T", " ") : "No state difference in this comparison."}</p>
         <div className="field-grid">
-          <Timeline title={repair === "Original" ? "Baseline" : "Before repair"} steps={reference.steps} />
-          <Timeline title={branches[branch].name + " · " + repair} steps={v.steps} />
+          <Timeline title={repair === "Original" ? "Baseline" : "Before repair"} domain={domain} first={first && counterpart} steps={reference.steps} />
+          <Timeline title={branches[branch].name + " · " + repair} domain={domain} first={first} steps={v.steps} />
         </div>
         <p>{v.final.state} · {v.final.cycle} · {timer(v.final)}</p>
         {v.problems.length > 0 && <Notice tone="warning">{v.problems.join(" · ")}</Notice>}
@@ -330,12 +367,19 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
       })}
       <p className="muted">Expand an event to see conditions, labels and queue decisions. Turning off A skips its transition. Turning off B removes the proposed pause.</p>
     </section>
-    <section className="panel stack">
+    <section id="repairs" className="panel stack">
       <h2>Compare repairs</h2>
       <p>Each choice runs all {controls.length} inputs under all four branches. The table shows both changes enabled.</p>
+      <div className="repair-outcome row between wrap" aria-live="polite">
+        <div><strong>{input.name} · {branches[branch].name} · {repair}</strong>
+          <p>{problem || (current.length > 1 ? "Order dependent. Review all outcomes in the timeline."
+            : `Before start · ${beforeStart} / SLA ${waiting.cycle} → After recovery · ${afterRecovery} / ${timer(final)}`)}</p>
+        </div>
+        <button onClick={() => document.getElementById("branches")?.scrollIntoView()}>View branches</button>
+      </div>
       {(!x.narrow || !x.broad) && <Notice tone="warning">Cannot isolate one running condition. Enter repair filters in Scenario settings.</Notice>}
       <div className="scroll"><table aria-label="Repair side effects">
-        <thead><tr><th>Draft</th><th>Restores Onboarding</th><th>Trade-offs across controls</th></tr></thead>
+        <thead><tr><th>Draft</th><th>Restores {teamName}</th><th>Trade-offs across controls</th></tr></thead>
         <tbody>{repairs.map(r => {
           const group = matrix[repairs.indexOf(r)][3];
           const restored = controls.filter((c, i) => get("Original", 3, c.id).every(v => v.waiting.onboarding === false)
@@ -353,14 +397,14 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
             if (values.some(v => !v.final.clock && !v.final.cycle.startsWith("Not "))) failures.add("Timing unknown");
             return failures.size ? [controls[i].id + " · " + [...failures].join(", ")] : [];
           });
-          return <tr key={r}><td><button className={repair === r ? "primary" : ""} onClick={() => { setRepair(r); clear(); }}>{r}</button></td>
+          return <tr key={r} className={repair === r ? "selected-row" : ""}><td><button aria-pressed={repair === r} className={repair === r ? "primary" : ""} onClick={() => { setRepair(r); clear(); }}>{r}</button></td>
             <td>{restored.map(c => c.name).join(", ") || "None confirmed"}</td>
             <td>{issues.length ? issues.map(issue => <p key={issue}>{issue}</p>) : "No modeled side effects found"}</td></tr>;
         })}</tbody>
       </table></div>
     </section>
     <FlowEditor key={flow.type.id} domain={domain} flow={flow} queues={type ? policy.queues : []} update={change} />
-    <section className="panel stack">
+    <section id="handoff" className="panel stack">
       <h2>Regression and handoff</h2>
       {expected.map((item, i) => {
         const missingFields = !item.finalFields && !!domain.selects?.length;
@@ -390,10 +434,11 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
       <details><summary>Manual application and rollback checklist</summary>
         <ol>
           <li>Record the current Jira workflow, automation, SLA and queue settings. Use an isolated test project.</li>
-          <li>Confirm transitions from #{flow.initial} to #{flow.waiting} and back. Check the configured start-date action.</li>
+          <li>Confirm transitions from {buildStatusNames(domain).get(flow.initial) ?? flow.initial} to {buildStatusNames(domain).get(flow.waiting) ?? flow.waiting} and back. Check the configured recovery action.</li>
           <li>A · {branches[branch].a ? x.trigger : "Off"} {repair === "Skip automation" && "except " + x.exception}</li>
           <li>B · {branches[branch].b ? x.pause + " / resume " + x.restart : "Off"} · {flow.calendar.goal} working minutes</li>
-          <li>Review the original and target filters.<code>{x.queue}</code><code>{run.queue}</code></li>
+          <li>Original filter <CopyButton value={x.queue} label="original filter" /><code>{x.queue}</code>
+            Proposed draft <CopyButton value={run.queue} label="proposed draft" /><code>{run.queue}</code></li>
           <li>Submit one fresh test request per creation branch. Compare status, timer and native lists before and after recovery.</li>
           <li>Restore the captured filters, SLA, automation and workflow in reverse order. Remove only registered test issues.</li>
         </ol>
@@ -442,7 +487,7 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
       </>}
       {!!recorded.length && <>
         <h3>Recorded stages for this configuration</h3>
-        <p>These readings stay in this view until you leave. Rechecking access preserves the original observations.</p>
+        <p>Readings stay available across tabs in this workspace. Export them before changing the policy or reloading the project.</p>
         {recorded.map(o => <details key={o.code + o.stage}>
           <summary>{o.code} · {o.stage} · #{o.issueId} · {o.observedAt}</summary>
           {o.checks.map(c => <p key={String(c.label)}>{c.label} · {String(c.prediction ?? "Unknown")} → {String(c.observed ?? "Unknown")} · {c.result}</p>)}

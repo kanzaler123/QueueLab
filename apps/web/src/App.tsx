@@ -1,14 +1,16 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Activity, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   Download, FlaskConical, GitCompareArrows, LayoutDashboard, LoaderCircle,
-  Play, RefreshCw, SlidersHorizontal, Workflow,
+  Play, RefreshCw, Search, SlidersHorizontal, Workflow,
 } from "lucide-react";
 import * as client from "../../../packages/client";
 import { fingerprint, type CheckRun, type Fixture, type Policy, type Witness, type Workspace } from "../../../packages/contracts";
+import { projectScope } from "../../../packages/contracts/template";
 import { representsCase } from "../../../packages/engine/case";
+import type { BillingDraft } from "./BillingExample";
 import { Candidate, type CandidateDraft } from "./Candidate";
 import { JiraChecks } from "./JiraChecks";
-import { PolicyEditor } from "./PolicyEditor";
+import { FirstCheck, PolicyEditor } from "./PolicyEditor";
 import { Workbench } from "./Workbench";
 import { Badge, Dialog, Notice, count, download, labelName, priorityName, type StartTask } from "./ui";
 
@@ -16,36 +18,46 @@ const BillingExample = lazy(() => import("./BillingExample"));
 const Migrations = lazy(() => import("./Migrations"));
 const Simulation = lazy(() => import("./Simulation"));
 const tabs = [
-  { name: "Workbench", icon: LayoutDashboard },
-  { name: "Policy", icon: SlidersHorizontal },
-  { name: "Compare", icon: GitCompareArrows },
-  { name: "Migrations", icon: Workflow },
-  { name: "Simulate", icon: Play },
-  { name: "Jira checks", icon: FlaskConical },
+  { name: "Workbench", icon: LayoutDashboard, title: "Check coverage" },
+  { name: "Compare", icon: GitCompareArrows, title: "Preview a queue change" },
+  { name: "Jira checks", icon: Search, title: "Investigate a request" },
+  { name: "Simulate", icon: Play, title: "Simulate workflow and SLA changes" },
+  { name: "Migrations", icon: Workflow, title: "Check a request type or field change" },
+  { name: "Policy", icon: SlidersHorizontal, title: "Set up coverage rules" },
 ] as const;
-type Page = typeof tabs[number]["name"] | "Billing example";
+type Page = typeof tabs[number]["name"] | "Billing example" | "Billing draft";
 
 export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.load> }) {
   const [workspace, setWorkspace] = useState<Workspace>();
   const [policy, setPolicy] = useState<Policy>();
   const [run, setRun] = useState<CheckRun>();
   const [page, setPage] = useState<Page>("Workbench");
+  const [visited, setVisited] = useState<Partial<Record<Page, boolean>>>({});
   const [caseItem, setCaseItem] = useState<Witness>();
   const [candidate, setCandidate] = useState<CandidateDraft>();
+  const [billing, setBilling] = useState<BillingDraft>({ step: 0 });
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const bridgeFailed = !workspace && /failed to establish ready state with product/i.test(error);
   const [confirmation, setConfirmation] = useState<{ title: string; text: string; proceed: () => void }>();
   const [busy, setBusy] = useState<{ title: string; mode?: "batch" | "write"; progress?: string }>();
   const controller = useRef<AbortController | null>(null);
-  const dirty = useMemo(() => {
-    if (!workspace?.policy || !policy) return false;
-    return fingerprint(workspace.policy) !== fingerprint(policy);
-  }, [workspace?.policy, policy]);
+  const policyKey = useMemo(() => policy && fingerprint(policy), [policy]);
+  const dirty = useMemo(() => !!workspace && !!policyKey && fingerprint(workspace.policy) !== policyKey, [workspace?.policy, policyKey]);
   const synthetic = workspace?.mode === "synthetic";
-  const firstCheck = !run && !dirty && !policy?.revision;
+  const activeTab = page === "Billing draft" ? "Compare" : page === "Billing example" ? "Workbench" : page;
   const native = policy?.queues.filter(q => q.kind === "native").length ?? 0;
   const drafts = (policy?.queues.length ?? 0) - native;
+  const teams = policy?.queues.filter(q => q.role === "business").length ?? 0;
+  const needsTeams = policy?.coverage && !teams;
+  const hasComparison = candidate && (policy?.queues.some(q => q.id === candidate.queueId && q.jql !== candidate.jql) ||
+    Object.keys(candidate.settings?.extra ?? {}).length || Object.keys(candidate.settings?.options ?? {}).length || candidate.settings?.days);
+  const simplePolicy = !synthetic && !!workspace?.nativeQueues.length && policy && !policy.revision &&
+    !drafts && policy.coverage && !policy.requireFallback && !policy.exclusive.length && !policy.targets.length && !policy.regressions.length;
+  const quickSetup = !run && simplePolicy;
+  const resolvedGaps = run && run.witnesses.length > 0 && run.witnesses.every(item =>
+    item.fields.resolutionId != null && item.violations.every(v => v.kind === "coverage"));
+  const firstCheck = !run && (!dirty || quickSetup) && !policy?.revision;
 
   const start: StartTask = (title, task, mode) => {
     if (controller.current) return;
@@ -67,24 +79,36 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
     })
       .catch(reason => {
         if ((!mode && signal.aborted) || reason?.name === "AbortError") return;
-        setError(reason instanceof Error ? reason.message : "The operation could not be completed.");
+        setError(reason instanceof Error ? reason.message.replace(/^There was an error invoking the function - /, "") : "The operation could not be completed.");
         window.scrollTo(0, 0);
       })
       .finally(() => { setBusy(undefined); controller.current = null; });
   };
 
   function show(next: Page, item?: Witness) {
+    if (!visited[next]) setVisited(previous => ({ ...previous, [next]: true }));
     setPage(next);
-    setCaseItem(item);
+    if (item) setCaseItem(item);
     setError("");
     setMessage("");
     window.scrollTo(0, 0);
   }
 
+  function setupQueues() {
+    show("Policy");
+    requestAnimationFrame(() => document.getElementById("queues")?.scrollIntoView());
+  }
+
+  async function resolvePolicy(current: Policy, signal: AbortSignal) {
+    const ids = await client.resolveIssueKeys(current.regressions.map(r => r.issueId), current.domain.issueType.id);
+    signal.throwIfAborted();
+    return { ...current, regressions: current.regressions.map((r, i) => ({ ...r, issueId: ids[i] })) };
+  }
+
   function change(next: Policy) {
     setCandidate(draft => draft && draft.policy.id === next.id &&
       next.queues.some(q => q.id === draft.queueId && (q.jql !== draft.jql || Object.keys(draft.settings?.extra ?? {}).length ||
-        Object.keys(draft.settings?.options ?? {}).length || draft.settings?.days)) ? { ...draft, preview: undefined } : undefined);
+        Object.keys(draft.settings?.options ?? {}).length || draft.settings?.days)) ? { ...draft, result: undefined, preview: undefined, review: undefined } : undefined);
     setPolicy(next);
     setRun(undefined);
     setCaseItem(undefined);
@@ -97,6 +121,7 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
       setWorkspace(undefined);
       setPolicy(undefined);
       setCandidate(undefined);
+      setVisited({});
       const { initialRun, checkError, ...data } = await (request ?? client.load(typeId, undefined, true));
       options.signal.throwIfAborted();
       setWorkspace(data);
@@ -110,7 +135,7 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
         setRun(result);
       }
     });
-    if (dirty) setConfirmation({ title: "Reload the project?", text: "This discards your unsaved policy changes.", proceed: read });
+    if (dirty || hasComparison) setConfirmation({ title: "Reload the project?", text: "This discards unsaved policy changes and the current comparison.", proceed: read });
     else read();
   }
 
@@ -159,10 +184,10 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
     start(save ? "Saving and checking the policy" : exportResult ? "Rechecking and preparing export" : "Checking queue rules", async options => {
       setRun(undefined);
       if (exportResult) options.signal.addEventListener("abort", () => setRun(run), { once: true });
-      let current = next;
+      let current = next.regressions.some(r => r.issueId.includes("-")) ? await resolvePolicy(next, options.signal) : next;
       let mode = workspace?.mode;
       if (save) {
-        const saved = await client.save(next);
+        const saved = await client.save(current);
         change(saved);
         setWorkspace(previous => previous && { ...previous, policy: saved });
         const refreshed = await client.load(saved.domain.issueType.id).catch(reason => {
@@ -207,6 +232,7 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
         result.witnesses = result.states.filter(item => item.violations.length);
       }
       if (!exportResult && !save) change(current);
+      if (exportResult && caseItem) setCaseItem(result.states.find(item => fingerprint(item.fields) === fingerprint(caseItem.fields)));
       setRun(result);
       show("Workbench");
       if (exportResult) download("queuelab-check", { mode, policy: current, run: result });
@@ -216,6 +242,7 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
 
   function updateFixtures(nextFixtures: Fixture[]) {
     setWorkspace(previous => previous && { ...previous, fixtures: nextFixtures });
+    setCandidate(draft => draft && { ...draft, result: undefined, preview: undefined, review: undefined });
     const deleted = new Set(nextFixtures.filter(f => f.status === "DELETED" || f.status === "DELETING").map(f => f.issueId));
     if (deleted.size && run && (run.states.some(s => s.fixtureId && deleted.has(s.fixtureId))
       || policy?.regressions.some(r => deleted.has(r.issueId)))) {
@@ -282,8 +309,17 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
               QueueLab
             </div>
             {workspace && <nav aria-label="QueueLab">
-              {tabs.map(({ name, icon: Icon }) => <button key={name}
-                aria-current={page === name ? "page" : undefined} onClick={() => { if (page !== name) show(name, name === "Workbench" ? caseItem : undefined); }}>
+              {tabs.map(({ name, icon: Icon, title }) => <button key={name} title={title}
+                aria-current={activeTab === name ? "page" : undefined}
+                onClick={() => {
+                  if (page === "Billing example" && name === "Compare") show("Billing draft");
+                  else if (page === "Policy" && name !== page && policy?.regressions.some(r => r.issueId.includes("-"))) {
+                    start("Looking up Jira issue keys", async ({ signal }) => {
+                      change(await resolvePolicy(policy, signal));
+                      show(name);
+                    });
+                  } else if (page !== name) show(name);
+                }}>
                 <Icon />{name}
               </button>)}
             </nav>}
@@ -299,88 +335,157 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
         <main className="container stack">
           {error && <Notice tone="danger">{bridgeFailed
             ? "QueueLab could not connect to Jira. Reload QueueLab below. If this message returns, refresh the entire Jira tab or open a Jira queue and select QueueLab again."
-            : error}</Notice>}
+            : <div className="row wrap">{error}<button onClick={() => setError("")}>Dismiss</button></div>}</Notice>}
           {message && page !== "Policy" && <Notice tone="info">{message}</Notice>}
-          {workspace && page === "Billing example" ? <Suspense fallback={<p>Checking billing rules…</p>}>
-            <BillingExample close={() => show("Workbench")} />
+          {workspace && (page === "Billing example" || page === "Billing draft") ? <Suspense fallback={<p>Checking billing rules…</p>}>
+            <BillingExample draft={billing} change={setBilling} editing={page === "Billing draft"} show={show} />
           </Suspense> : workspace && policy ? <>
-            {page === "Workbench" && firstCheck && <section className="panel stack">
-              <div>
-                <h2>Which requests could your team miss?</h2>
-                <p>Billing shows two requests before and after a filter change. See which customer’s request drops off both team lists and try a fix.</p>
-              </div>
-              <div className="row wrap">
-                <button className="primary" onClick={() => show("Billing example")}><FlaskConical />Run billing example</button>
-                <p className="muted">Five sample requests. No setup or changes to Jira.</p>
-              </div>
-            </section>}
             <div className="row between wrap heading">
               <div>
                 <div className="row wrap">
-                  <h1>{policy.name || "Untitled policy"}</h1>
+                  <h1>{page === "Workbench" ? policy.name || "Untitled policy" : tabs.find(t => t.name === page)?.title}</h1>
                   <Badge>{dirty ? "Unsaved edits" : policy.revision ? `v${policy.revision}` : "Draft policy"}</Badge>
                 </div>
                 <p className="muted">{policy.domain.project.name} / {policy.domain.issueType.name}
+                  {page !== "Workbench" && policy.name && policy.name !== `${policy.domain.project.key} · ${policy.domain.issueType.name}` && " · " + policy.name}
                   {!!native && " · " + count(native, "Jira queue")}
+                  {!quickSetup && native < workspace.nativeQueues.length && " · " + count(workspace.nativeQueues.length - native, "Jira queue") + " outside policy"}
+                  {!quickSetup && policy.scope === projectScope(policy.domain) + " AND resolution IS EMPTY" && " · Unresolved only"}
                   {!!drafts && " · " + count(drafts, "queue draft")}</p>
               </div>
               {page === "Workbench" && <div className="row wrap">
                 {!firstCheck && <button onClick={() => show("Billing example")}><FlaskConical />Run billing example</button>}
+                {run && simplePolicy && <button onClick={() => { setRun(undefined); setCaseItem(undefined); setMessage(""); }}>
+                  <SlidersHorizontal />Adjust queues & scope
+                </button>}
                 {run && <button onClick={() => check(policy, false, true)} title="Recheck current access and download JSON">
                   <Download />Export
                 </button>}
-                <button className={firstCheck ? "" : "primary"} disabled={!policy.queues.length} onClick={() => check(policy)}>
-                  <Play />Run check
-                </button>
+                {quickSetup ? <button disabled={policy.domain.priorities.length < 2} onClick={() => useTemplate(policy)}>Use guided drafts</button>
+                : needsTeams && policy.queues.length ? <button className="primary" onClick={setupQueues}>
+                  <SlidersHorizontal />Choose team queues
+                </button> : <button className="primary" disabled={!policy.queues.length} onClick={() => check(policy)}>
+                  <Play />Run check</button>}
               </div>}
               {page === "Policy" && !synthetic && <button disabled={policy.domain.priorities.length < 2}
                 onClick={() => useTemplate(policy)}>Use guided drafts</button>}
             </div>
             {workspace.notices.map((notice, i) => <Notice key={i} tone="warning">{notice}</Notice>)}
-            {page === "Workbench" && (run ? <Workbench key={run.runId} policy={policy} run={run} synthetic={synthetic} initialCase={caseItem}
-              compare={item => show("Compare", item)} verify={item => show("Jira checks", item)}
+            {page === "Workbench" && <div className="tasks">
+              <button onClick={setupQueues}><SlidersHorizontal /><span>
+                <strong>{quickSetup ? "Edit coverage rules" : !policy.queues.length ? "Set up my queues"
+                  : dirty && workspace.canEdit ? "Review & save policy" : "Review coverage"}</strong>
+                <small>{quickSetup ? "Set scope and expectations" : needsTeams ? "Choose the lists your team checks" : count(teams, "team queue") + " in this policy"}</small>
+              </span></button>
+              <button onClick={() => show("Compare")}><GitCompareArrows /><span>
+                <strong>{candidate?.queueId ? "Resume comparison" : "Preview a change"}</strong>
+                <small>{candidate?.queueId ? policy.queues.find(q => q.id === candidate.queueId)?.name : "See which requests move or drop out"}</small>
+              </span></button>
+              {synthetic ? <button onClick={() => show("Simulate")}><Workflow /><span>
+                <strong>Explore an SLA change</strong><small>See how a paused timer hides a request</small>
+              </span></button> : <button onClick={() => {
+                show("Jira checks");
+                requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".lookup input")?.focus());
+              }}><Search /><span>
+                <strong>Find an issue</strong><small>Check where a request appears in Jira</small>
+              </span></button>}
+            </div>}
+            {page === "Workbench" && simplePolicy && resolvedGaps && policy.scope === workspace.policy.scope &&
+              <Notice tone="info"><div className="row wrap">
+                <p>All known gaps are in resolved cases. You can limit the check if your team only handles unresolved requests.</p>
+                <button onClick={() => check({ ...policy, scope: policy.scope + " AND resolution IS EMPTY" })}>Check unresolved only</button>
+              </div></Notice>}
+            {page === "Workbench" && (quickSetup ? <FirstCheck workspace={workspace} policy={policy} change={change}
+              loadType={id => load(id)} submit={() => check(policy)} />
+              : run ? <Workbench key={run.runId} policy={policy} run={run} synthetic={synthetic} caseItem={caseItem} select={setCaseItem}
+              compare={item => show("Compare", item)} verify={item => {
+                show("Jira checks", item);
+                requestAnimationFrame(() => document.getElementById("verify-case")?.scrollIntoView({ block: "center" }));
+              }}
               remember={item => remember(policy, item)} />
-              : <section className="panel stack">
+              : <section className="panel stack setup">
                 <h2>{dirty ? "Check your changes" : "Check your own queues"}</h2>
-                {!synthetic && <p>{count(workspace.nativeQueues.length, "Jira queue")} visible in {policy.domain.project.key}.
-                  Choose which lists teams work from (business) and which are backups (fallback). Then set the requests each team should see.</p>}
+                {!synthetic && <p>{!policy.queues.length
+                  ? "Add a draft filter or import a Jira queue to check your team’s coverage."
+                  : needsTeams ? "Which queues does your team work from? Select at least one to find requests that could slip through. Backup lists don’t count as team coverage."
+                  : "Run a check to find missed requests and broken rules. Your Jira queues stay unchanged."}</p>}
                 <div className="row wrap">
                   <button onClick={() => show("Policy")}>Review policy</button>
                   {!synthetic && <button disabled={policy.domain.priorities.length < 2}
                     onClick={() => useTemplate(policy)}>Use guided drafts</button>}
                 </div>
               </section>)}
+            {page === "Workbench" && firstCheck && <section className="panel billing-start row between wrap">
+              <div className="swap" aria-hidden="true">2 → 2</div>
+              <div className="grow">
+                <h2>Which requests could your team miss?</h2>
+                <p>Billing keeps the same count while a customer drops out. Try five sample requests without changing Jira.</p>
+              </div>
+              <button className={quickSetup ? "" : "primary"} onClick={() => show("Billing example")}><FlaskConical />Run billing example</button>
+            </section>}
             {page === "Policy" && <PolicyEditor workspace={workspace} policy={policy} change={change} dirty={dirty} note={message}
               loadType={id => load(id)} submit={save => check(policy, save)} discard={() => change(workspace.policy)} />}
-            {page === "Compare" && <Candidate policy={policy} synthetic={synthetic} item={caseItem} start={start}
+            {page === "Compare" && !policy.queues.length && <section className="panel stack">
+              <h2>Add a queue or try the Billing example</h2>
+              <p>This draft has no queues. {workspace.nativeQueues.length ? "Import a Jira queue or add a draft filter." : "Add a draft filter to test your own change."} You can also edit Billing using five sample requests without changing Jira.</p>
+              <div className="row wrap">
+                <button className="primary" onClick={() => show("Billing draft")}>Edit Billing example</button>
+                <button onClick={setupQueues}>{workspace.nativeQueues.length ? "Add or import queues" : "Set up my queues"}</button>
+              </div>
+            </section>}
+            {page === "Compare" && !!policy.queues.length && <Candidate policy={policy} synthetic={synthetic} item={caseItem} start={start}
+              editBilling={() => show("Billing draft")} setupQueues={setupQueues}
               draft={candidate} setDraft={setCandidate} scope={workspace.draftScope ?? "local"}
-              remember={expectation => {
+              remember={(expectation, key) => {
                 change({ ...policy, regressions: [...policy.regressions, expectation] });
                 show("Policy");
-                setMessage("Proposed membership added to your draft. Review the expectation before saving.");
+                const queue = policy.queues.find(q => q.id === expectation.queueId);
+                setMessage(`${key} (ID ${expectation.issueId}) must ${expectation.expected ? "enter" : "stay out of"} ${queue?.name}. Review this expectation before saving.`);
                 requestAnimationFrame(() => document.getElementById("expectations")?.scrollIntoView());
               }}
               stage={(id, jql) => check({ ...policy, queues: policy.queues.map(q => q.id === id ? { ...q, jql } : q) })}
               recheck={(queueId, jql) => recheck(policy, queueId, jql)} />}
-            {page === "Simulate" && <Suspense fallback={<p>Loading simulation…</p>}>
-              <Simulation policy={policy} synthetic={synthetic} scope={workspace.draftScope ?? "local"} start={start} />
-            </Suspense>}
-            {page === "Migrations" && <Suspense fallback={<p>Loading migration preview…</p>}>
-              <Migrations policy={policy} synthetic={synthetic} scope={workspace.draftScope ?? "local"} start={start} />
-            </Suspense>}
-            {page === "Jira checks" && <JiraChecks policy={policy} workspace={workspace} start={start} selected={caseItem}
+          </> : !busy && (bridgeFailed
+            ? <button className="primary" onClick={() => window.location.reload()}>Reload QueueLab</button>
+            : <button className="primary" onClick={() => load()}>Retry connection</button>)}
+          {workspace && policy && visited["Jira checks"] && <Activity mode={page === "Jira checks" ? "visible" : "hidden"}>
+            <JiraChecks key={policyKey + (caseItem ? fingerprint(caseItem.fields) : "")} policy={policy} workspace={workspace} start={start} selected={caseItem}
               setFixtures={updateFixtures}
               draft={(id, issue) => {
-                const queue = workspace.nativeQueues.find(q => q.id === id);
-                if (!queue || policy.domain.issueType.id !== issue.fields.issueTypeId) {
-                  setError("Select this issue's work type in Policy and reload the queue.");
+                const type = workspace.issueTypes.find(t => t.id === issue.fields.issueTypeId);
+                const open = (data: Workspace, current: Policy) => {
+                  const queue = data.nativeQueues.find(q => q.id === id);
+                  if (!queue) {
+                    setError("This queue is no longer available. Reload the project and try again.");
+                    return;
+                  }
+                  const next = current.queues.some(q => q.id === id) ? current : { ...current, queues: [...current.queues, queue] };
+                  if (next !== policy) {
+                    setWorkspace(data);
+                    change(next);
+                  } else setCaseItem(undefined);
+                  setCandidate({ policy: next, queueId: id, jql: queue.jql });
+                  show("Compare");
+                  setMessage(`Draft for ${issue.key} · ${queue.name}. Edit the filter and scan visible issues to check its impact.`);
+                };
+                if (!type) {
+                  setError("This work type is unavailable. Reload the project and check access.");
                   return;
                 }
-                const next = policy.queues.some(q => q.id === id) ? policy : { ...policy, queues: [...policy.queues, queue] };
-                change(next);
-                setCandidate({ policy: next, queueId: id, jql: queue.jql });
-                show("Compare");
-                setMessage(`Draft for ${issue.key} · ID ${issue.id}. Edit the filter and scan visible issues to check its impact.`);
+                if (type.id !== policy.domain.issueType.id) {
+                  setConfirmation({
+                    title: `Switch to ${type.name}?`,
+                    text: `Load the policy for ${issue.key} and open this queue in Compare. This discards unsaved changes and readings for the current work type.`,
+                    proceed: () => start("Loading the issue’s work type", async ({ signal }) => {
+                      const data = await client.load(type.id);
+                      signal.throwIfAborted();
+                      open(data, data.policy);
+                    }),
+                  });
+                } else if (hasComparison) {
+                  setConfirmation({ title: "Replace your comparison?", text: "Opening this queue replaces the current draft filter and scan.",
+                    proceed: () => open(workspace, policy) });
+                } else open(workspace, policy);
               }}
               rechecked={(ids, report, labels) => {
                 if (!run || (report && (run.sourceFingerprint !== report.sourceFingerprint ||
@@ -401,10 +506,18 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
                 });
                 setRun({ ...run, states, witnesses: states.filter(item => item.violations.length) });
                 return key;
-              }} />}
-          </> : !busy && (bridgeFailed
-            ? <button className="primary" onClick={() => window.location.reload()}>Reload QueueLab</button>
-            : <button className="primary" onClick={() => load()}>Retry connection</button>)}
+              }} />
+          </Activity>}
+          {workspace && policy && visited.Simulate && <Activity mode={page === "Simulate" ? "visible" : "hidden"}>
+            <Suspense fallback={<p>Loading simulation…</p>}>
+              <Simulation key={policyKey} policy={policy} synthetic={synthetic} scope={workspace.draftScope ?? "local"} start={start} />
+            </Suspense>
+          </Activity>}
+          {workspace && policy && visited.Migrations && <Activity mode={page === "Migrations" ? "visible" : "hidden"}>
+            <Suspense fallback={<p>Loading migration preview…</p>}>
+              <Migrations key={policyKey} policy={policy} synthetic={synthetic} scope={workspace.draftScope ?? "local"} start={start} />
+            </Suspense>
+          </Activity>}
         </main>
       </div>
       {confirmation && <Dialog title={confirmation.title} close={() => setConfirmation(undefined)}>

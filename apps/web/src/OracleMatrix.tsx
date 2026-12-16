@@ -13,12 +13,13 @@ export function OracleMatrix({ report, domain, exportReport }: {
   exportReport: () => void;
 }) {
   const [selected, setSelected] = useState({ row: 0, column: 0 });
+  const rows = useMemo(() => [...report.rows.filter(line => line.queue), ...report.rows.filter(line => !line.queue)], [report.rows]);
   const cellMaps = useMemo(() =>
-    report.rows.map(line => new Map(line.cells.map(c => [c.issueId, c]))),
-  [report.rows]);
+    rows.map(line => new Map(line.cells.map(c => [c.issueId, c]))),
+  [rows]);
   const safeRow = Math.min(selected.row, Math.max(0, report.rows.length - 1));
   const safeColumn = Math.min(selected.column, Math.max(0, report.issues.length - 1));
-  const row = report.rows[safeRow];
+  const row = rows[safeRow];
   const issue = report.issues[safeColumn];
   const cell = issue ? cellMaps[safeRow]?.get(issue.id) : undefined;
 
@@ -29,7 +30,10 @@ export function OracleMatrix({ report, domain, exportReport }: {
         <JiraBadge status={report.status} />
       </div>
       <p>{count(report.issues.length, "issue")} · {count(report.rows.length, "query", "queries")} · <strong>{count(report.differences, "difference")}</strong> · {report.unknown} unknown</p>
-      <p>{report.matrixCases}/20 standard fixture cases observed</p>
+      <details><summary>How these checks work</summary>
+        <p>Queue rows compare your filters with Jira JQL. Probes check individual conditions. Select a cell to inspect the query and its result.</p>
+        <p>{report.matrixCases} of 20 standard test cases matched the selected issues. This separate test set is optional.</p>
+      </details>
       <p className="muted">Observed {report.observedAt}. These results apply only to the issues read back for your account.</p>
       {report.diagnostics.map((message, i) => <Notice key={i} tone="warning">{message}</Notice>)}
       {report.rows.flatMap((line, i) => line.errors.map((error, j) => <Notice key={`${i}-${j}`} tone="danger">{line.name} · {error}</Notice>))}
@@ -39,7 +43,7 @@ export function OracleMatrix({ report, domain, exportReport }: {
             <th scope="col">Query</th>
             {report.issues.map(issue => <th scope="col" key={issue.id}>{issue.key}</th>)}
           </tr></thead>
-          <tbody>{report.rows.map((line, i) => <tr key={i}>
+          <tbody>{rows.map((line, i) => <tr key={i}>
             <th scope="row">{line.name} {line.queue && <Badge>{line.queue.kind === "native" ? "Jira" : "Draft"}</Badge>}</th>
             {report.issues.map((item, j) => {
               const data = cellMaps[i]?.get(item.id);

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Plus, Save, Play, Trash2 } from "lucide-react";
 import type { Domain, Policy, Queue, Workspace } from "../../../packages/contracts";
 import type { CompiledQuery } from "../../../packages/engine";
-import { Badge, Notice } from "./ui";
+import { Badge, Notice, count } from "./ui";
 
 type Props = {
   workspace: Workspace;
@@ -33,7 +33,7 @@ function useJqlHint(jql: string, domain: Domain, compiler?: CompileFn): string[]
   return issues;
 }
 
-function JqlHint({ jql, domain, compiler }: { jql: string; domain: Domain; compiler?: CompileFn }) {
+export function JqlHint({ jql, domain, compiler }: { jql: string; domain: Domain; compiler?: CompileFn }) {
   const issues = useJqlHint(jql, domain, compiler);
   if (!issues.length) return null;
   return <p className="jql-hint" role="status">{issues[0]}</p>;
@@ -63,8 +63,7 @@ function Membership({ queues, queueId, expected, change, remove }: {
   );
 }
 
-export function PolicyEditor({ workspace, policy, change, submit, loadType, discard, dirty, note }: Props) {
-  const { queues, exclusive, targets, regressions, domain } = policy;
+export function useCompiler() {
   const [compiler, setCompiler] = useState<CompileFn>();
 
   useEffect(() => {
@@ -74,12 +73,83 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
     }).catch(() => undefined);
     return () => { active = false; };
   }, []);
+  return compiler;
+}
 
+export function FirstCheck({ workspace, policy, change, loadType, submit }: Pick<Props, "workspace" | "policy" | "change" | "loadType" | "submit">) {
+  const compiler = useCompiler();
+  const { queues, domain } = policy;
+  const all = workspace.policy.scope;
+  const unresolved = all + " AND resolution IS EMPTY";
+  const [search, setSearch] = useState("");
+  const choices = workspace.nativeQueues.map(queue => ({
+    queue, role: queues.find(q => q.id === queue.id)?.role,
+    reason: compiler?.(queue.jql, domain).unsupported[0],
+  }));
+  const visible = choices.filter(({ queue }) => queue.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const unsupported = choices.filter(c => c.role && c.reason).length;
+  const teams = queues.filter(q => q.role === "business").length;
+  return <section className="panel stack">
+    <div className="row between wrap">
+      <div><h2>Which queues does your team work from?</h2>
+        <p className="muted">Choose Team queue for each list someone checks. Backup and observation lists don’t count as coverage.</p>
+      </div>
+      <div className="row wrap">
+        <label>Work type
+          <select value={domain.issueType.id} disabled={workspace.issueTypes.length < 2} onChange={e => loadType(e.target.value)}>
+            {workspace.issueTypes.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
+          </select>
+        </label>
+        <label>Requests to check
+          <select value={policy.scope} onChange={e => change({ ...policy, scope: e.target.value })}>
+            <option value={all}>All, including resolved</option>
+            <option value={unresolved}>Unresolved only</option>
+            {policy.scope !== all && policy.scope !== unresolved && <option value={policy.scope}>Custom JQL</option>}
+          </select>
+        </label>
+      </div>
+    </div>
+    {unsupported > 0 && <Notice tone="warning">{unsupported} included {unsupported === 1 ? "filter needs" : "filters need"} review.
+      See the marked queues below. Even an observer can make the model incomplete. Exclude only queues outside this check.</Notice>}
+    {choices.length > 6 && <input type="search" aria-label="Find a queue" placeholder="Find a queue" value={search} onChange={e => setSearch(e.target.value)} />}
+    <div className="queue-picker">
+      {!visible.length && <p>No queues match that name.</p>}
+      {visible.map(({ queue, role, reason }) => <div className="row between" key={queue.id}>
+        <details className="grow"><summary>{queue.name}
+          {reason && role && <span className="jql-hint"> · {reason}</span>}</summary>
+          <code>{queue.jql || "JQL unavailable"}</code>
+        </details>
+        <select aria-label={`Use of ${queue.name}`} value={role ?? ""} className={role === "business" ? "team-role" : ""}
+          onChange={event => {
+            const next = event.target.value as Queue["role"] | "";
+            const updated = choices.flatMap(c => {
+              const selected = c.queue.id === queue.id ? next : c.role;
+              return selected ? [{ ...c.queue, role: selected }] : [];
+            });
+            change({ ...policy, queues: updated });
+          }}>
+          <option value="business">Team queue</option><option value="fallback">Backup</option>
+          <option value="observer">Observe only</option><option value="">Exclude from check</option>
+        </select>
+      </div>)}
+    </div>
+    <div className="row between wrap">
+      <p className="muted">{teams ? `${count(teams, "team queue")} · ${queues.length} included · ${choices.length - queues.length} excluded.`
+        : "Select at least one team queue."} This check won’t save changes.</p>
+      <button className="primary" disabled={!teams} onClick={() => submit(false)}><Play />Run check</button>
+    </div>
+  </section>;
+}
+
+export function PolicyEditor({ workspace, policy, change, submit, loadType, discard, dirty, note }: Props) {
+  const { queues, exclusive, targets, regressions, domain } = policy;
+  const compiler = useCompiler();
+  const teams = queues.filter(q => q.role === "business").length;
   const update = (values: Partial<Policy>) => change({ ...policy, ...values });
   const editQueue = (id: string, values: Partial<Queue>) =>
     update({ queues: queues.map(queue => queue.id === id ? { ...queue, ...values } : queue) });
   const native = workspace.nativeQueues.filter(q => !queues.some(existing => existing.id === q.id));
-  const invalid = policy.coverage && !queues.some(q => q.role === "business") ? "Choose a business queue for coverage."
+  const invalid = policy.coverage && !teams ? "Choose a business queue for coverage."
     : policy.requireFallback && !queues.some(q => q.role === "fallback") ? "Choose a fallback queue for visibility."
     : exclusive.some(group => group.length < 2) ? "Select at least two queues in each exclusive group."
     : !queues.length ? "Add at least one queue to check." : "";
@@ -89,14 +159,19 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
       event.preventDefault();
       submit((event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "save");
     }}>
-      <section className="panel stack">
-        <h2>Scope</h2>
+      <div className="section-links row wrap" role="group" aria-label="Policy sections">
+        <button type="button" onClick={() => document.getElementById("queues")?.scrollIntoView()}>Team queues · {teams}</button>
+        <button type="button" onClick={() => document.getElementById("coverage")?.scrollIntoView()}>Coverage & visibility</button>
+        <button type="button" onClick={() => document.getElementById("expectations")?.scrollIntoView()}>Expectations · {targets.length + regressions.length}</button>
+      </div>
+      <section className="panel stack" id="scope">
+        <h2>Which requests should be checked?</h2>
         <p className="muted">Scope means the requests you want to check. JQL is the filter language Jira uses to pick them.</p>
         <div className="field-grid">
           <label>Policy name
             <input required value={policy.name} onChange={event => update({ name: event.target.value })} />
           </label>
-          <label>Issue type
+          <label>Work type
             <select value={domain.issueType.id} disabled={workspace.issueTypes.length < 2}
               onChange={event => loadType(event.target.value)}>
               {workspace.issueTypes.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
@@ -118,9 +193,9 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
           {!domain.complete && <Notice tone="warning">Some field values could not be read.</Notice>}
         </details>
       </section>
-      <section className="panel stack">
+      <section className="panel stack" id="queues">
         <div className="row between wrap">
-          <h2>Queues <span className="muted">{queues.length}</span></h2>
+          <h2>Which queues do teams work from?</h2>
           <button type="button" onClick={() => update({ queues: [...queues, {
             id: "draft-" + crypto.randomUUID(), name: "", kind: "draft", role: "business", jql: "",
           }] })}><Plus />Add draft</button>
@@ -135,7 +210,13 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
             <code>{q.jql || "JQL unavailable"}</code>
           </div>)}
         </details>}
-        <p className="muted">Choose Business for lists a team works from, Fallback for backup lists and Observer for monitoring. Only Business queues count when checking for missed requests.</p>
+        <div className="roles">
+          <div><strong>Business · {teams}</strong><p>Team queues. Only these count for coverage.</p></div>
+          <div><strong>Fallback · {queues.filter(q => q.role === "fallback").length}</strong><p>Backup lists such as All open.</p></div>
+          <div><strong>Observer · {queues.filter(q => q.role === "observer").length}</strong><p>Monitor membership without assigning work.</p></div>
+        </div>
+        {policy.coverage && !teams && <Notice tone="info">Choose Business for at least one team’s queue, then check without saving.</Notice>}
+        {!!queues.some(q => q.kind === "native") && <p className="muted">All included filters must be supported for a complete model check. Remove a queue here to exclude it from this policy only. Jira stays unchanged.</p>}
         {queues.map((queue, index) => {
           const used = [...targets, ...regressions].some(t => t.queueId === queue.id) || exclusive.some(g => g.includes(queue.id));
           const displayName = queue.name || `Queue ${index + 1}`;
@@ -146,7 +227,7 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
                 ? <input className="grow" aria-label={`Queue ${index + 1} name`} placeholder="Queue name" value={queue.name}
                     required onChange={event => editQueue(queue.id, { name: event.target.value })} />
                 : <strong className="grow">{queue.name}</strong>}
-              <select aria-label={`Role for ${displayName}`} value={queue.role}
+              <select className={queue.role === "business" ? "team-role" : ""} aria-label={`Role for ${displayName}`} value={queue.role}
                 onChange={event => editQueue(queue.id, { role: event.target.value as Queue["role"] })}>
                 <option value="business">Business</option>
                 <option value="fallback">Fallback</option>
@@ -159,12 +240,12 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
             {queue.kind === "draft" ? <>
               <textarea required rows={2} aria-label={`JQL for ${displayName}`} value={queue.jql}
                 placeholder="Queue JQL" onChange={event => editQueue(queue.id, { jql: event.target.value })} />
-              <JqlHint jql={queue.jql} domain={domain} compiler={compiler} />
-            </> : <code>{queue.jql || "JQL unavailable"}</code>}
+            </> : <details><summary>Jira filter</summary><code>{queue.jql || "JQL unavailable"}</code></details>}
+            <JqlHint jql={queue.jql} domain={domain} compiler={compiler} />
           </div>;
         })}
       </section>
-      <section className="panel stack">
+      <section className="panel stack" id="coverage">
         <h2>Coverage & visibility</h2>
         <label className="check"><input type="checkbox" checked={policy.coverage}
           onChange={event => update({ coverage: event.target.checked })} />Require at least one business queue</label>
@@ -210,19 +291,20 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
             <Plus />Add issue
           </button>
         </div>
-        <p className="muted">{workspace.mode === "jira" ? "Use the numeric ID of a Jira issue you can read in this project."
+        <p className="muted">{workspace.mode === "jira" ? `Use a visible issue key such as ${domain.project.key}-12 or its numeric ID. QueueLab checks the work type and stores its stable ID.`
           : "Synthetic samples only. 9001 has High priority and the VIP label. 9002 has Normal priority and no labels."}</p>
         {regressions.map((regression, i) => <div className="row wrap" key={i}>
-          <input required className="grow" pattern="[1-9][0-9]*" aria-label="Issue ID" placeholder="Issue ID" value={regression.issueId}
+          <input required className="grow" pattern={workspace.mode === "jira" ? "([a-zA-Z][a-zA-Z0-9_]*-)?[1-9][0-9]*" : "[1-9][0-9]*"}
+            aria-label="Issue ID or key" placeholder={workspace.mode === "jira" ? `${domain.project.key}-12 or ID` : "Issue ID"} value={regression.issueId}
             onChange={event => update({ regressions: regressions.map((r, j) => i === j ? { ...r, issueId: event.target.value } : r) })} />
           <Membership queues={queues} {...regression}
             change={(queueId, expected) => update({ regressions: regressions.map((r, j) => i === j ? { ...r, queueId, expected } : r) })}
             remove={() => update({ regressions: regressions.filter((_, j) => i !== j) })} />
         </div>)}
       </section>
-      {invalid && <Notice tone="warning">{invalid}</Notice>}
       {!workspace.canEdit && <Notice tone="info">Only project administrators can save shared policies.</Notice>}
       <div className="row wrap end panel policy-actions">
+        <span className={`grow ${invalid ? "uncertain" : "muted"}`}>{invalid || `${teams} business · ${queues.length} total · ${regressions.length} regression issues`}</span>
         {dirty && <button type="button" className="subtle" onClick={discard}>Discard edits</button>}
         <button disabled={!!invalid} className={workspace.canEdit ? "" : "primary"} type="submit">
           <Play />Check without saving

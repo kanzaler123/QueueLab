@@ -46,30 +46,36 @@ export function DraftButtons<T>({ scope, source, draft, restore }: {
   </div>;
 }
 
-export function CopyButton({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
+export function CopyButton({ value, label, text }: { value: string; label: string; text?: string }) {
+  const [state, setState] = useState<"copied" | "failed">();
+  const copied = state === "copied";
+  return <>
     <button
       type="button"
-      className="icon copy-inline"
-      aria-label={copied ? `Copied ${label}` : `Copy ${label}`}
+      className={text ? "" : "icon copy-inline"}
+      aria-label={copied ? `Copied ${label}` : text ?? `Copy ${label}`}
       title={copied ? "Copied" : `Copy ${label}`}
-      onClick={() => {
-        navigator.clipboard?.writeText(value).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1800);
-        }).catch(() => undefined);
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          setState("copied");
+          setTimeout(() => setState(undefined), 1800);
+        } catch { setState("failed"); }
       }}
     >
       {copied ? <Check size={14} /> : <Copy size={14} />}
+      {text && (copied ? "Copied" : text)}
     </button>
-  );
+    {state === "failed" && <label className="muted">Clipboard unavailable. Select and copy the text below.
+      <textarea readOnly value={value} onFocus={e => e.target.select()} /></label>}
+  </>;
 }
 
-export function Dialog({ title, children, close }: {
+export function Dialog({ title, children, close, wide }: {
   title: string;
   children: ReactNode;
   close: () => void;
+  wide?: boolean;
 }) {
   const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
@@ -80,7 +86,7 @@ export function Dialog({ title, children, close }: {
   }, []);
 
   return (
-    <dialog ref={ref} onCancel={close} aria-labelledby={titleId}>
+    <dialog ref={ref} className={wide ? "wide" : undefined} onCancel={close} aria-labelledby={titleId}>
       <div className="row between">
         <h2 id={titleId}>{title}</h2>
         <button className="icon" onClick={close} aria-label="Close"><X size={20} /></button>
@@ -94,6 +100,24 @@ export function count(n: number, singular: string, plural = singular + "s") {
   return `${n} ${n === 1 ? singular : plural}`;
 }
 
+export function SettingsTable({ before, after }: { before: object; after: object }) {
+  function fields(source: object, prefix = ""): [string, string][] {
+    return Object.entries(source).flatMap(([key, value]): [string, string][] => {
+      const label = prefix + (Array.isArray(source) ? Number(key) + 1 : key.replace(/([a-z])([A-Z])/g, "$1 $2"));
+      if (value && typeof value === "object" && Object.keys(value).length) return fields(value, label + " · ");
+      return [[label, value === true ? "Yes" : value === false ? "No" : value === undefined ? "Unknown" : String(value ?? "") || "Empty"]];
+    });
+  }
+  const a = new Map(fields(before)), b = new Map(fields(after));
+  return <div className="scroll"><table className="settings-diff">
+    <thead><tr><th>Setting</th><th>Original</th><th>Proposed</th></tr></thead>
+    <tbody>{[...new Set([...a.keys(), ...b.keys()])].map(name =>
+      <tr key={name} className={a.get(name) !== b.get(name) ? "selected-row" : ""}>
+        <th scope="row">{name}</th><td>{a.get(name) ?? "—"}</td><td>{b.get(name) ?? "—"}</td>
+      </tr>)}</tbody>
+  </table></div>;
+}
+
 export function priorityName(domain: Domain, priority?: string | null) {
   if (priority === undefined) return "Unknown";
   if (priority === null) return "Empty";
@@ -103,7 +127,7 @@ export function priorityName(domain: Domain, priority?: string | null) {
 
 export function labelName(fields: Fields) {
   if (!fields.labels) return "Unknown";
-  const labels = fields.otherLabel ? [...fields.labels, "OTHER"] : fields.labels;
+  const labels = fields.otherLabel ? [...fields.labels, "Unlisted"] : fields.labels;
   return labels.join(" + ") || "Empty";
 }
 

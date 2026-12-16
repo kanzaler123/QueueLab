@@ -164,7 +164,7 @@ export async function reviewScan(user: ReturnType<typeof projectSession>, policy
   const changes = new Map(report.changes.map(c => [c.queueId, c]));
   const native = current.project.queues.filter(q => policy.queues.some(p => p.id === q.id && p.kind === "native"));
   requireInput(native.length && report.changes.every(c => native.some(q => q.id === c.queueId && q.jql === c.after)),
-    "Saved native filters differ from the proposed changes. Review the application checklist.");
+    "Jira still has different filters. Verify native lists only after the saved filters match your draft. The scan below is still a preview.");
   const original = current.project.queues.map(q => ({ ...q, jql: changes.get(q.id)?.before ?? q.jql }));
   requireInput(sourceFingerprint({ ...current.project, queues: original }) === report.sourceFingerprint
     && current.policy.revision === report.policyRevision && fingerprint(current.policy.domain) === fingerprint(policy.domain),

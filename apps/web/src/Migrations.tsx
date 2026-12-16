@@ -3,7 +3,7 @@ import * as client from "../../../packages/client";
 import { fingerprint, type MigrationInputs, type Policy, type RequestType, type SelectField, type Truth } from "../../../packages/contracts";
 import { engineVersion } from "../../../packages/contracts/run";
 import { fieldMigration, requestMigration, type FieldDraft, type TypeDraft } from "../../../packages/engine/migrations";
-import { Badge, DraftButtons, Notice, count, download, type StartTask } from "./ui";
+import { Badge, DraftButtons, Notice, SettingsTable, count, download, type StartTask } from "./ui";
 import { IssueLookup } from "./JiraChecks";
 
 function Setting({ label, value, set }: { label: string; value: Truth; set: (v: Truth) => void }) {
@@ -16,9 +16,9 @@ function Setting({ label, value, set }: { label: string; value: Truth; set: (v: 
 
 type Props = { policy: Policy; inputs?: MigrationInputs; example: boolean; start: StartTask };
 
-function Results({ run, policy, inputs, start, draft, objectId, example }: Props & {
+function Results({ run, policy, inputs, start, draft, objectId, example, source }: Props & {
   run: (sample?: MigrationInputs["sample"]) => ReturnType<typeof requestMigration>;
-  draft: TypeDraft | FieldDraft; objectId: string;
+  draft: TypeDraft | FieldDraft; objectId: string; source?: RequestType;
 }) {
   const [filter, setFilter] = useState("All");
   const [selected, setSelected] = useState("");
@@ -45,19 +45,42 @@ function Results({ run, policy, inputs, start, draft, objectId, example }: Props
   const current = visible.find(c => c.id === selected) ?? visible[0];
   if (current) cases.unshift(current);
   const request = "copy" in draft;
-  const original = request ? inputs?.requestTypes.find(t => t.id === objectId) : policy.domain.selects?.find(f => f.id === objectId);
+  const field = policy.domain.selects?.find(f => f.id === objectId);
+  const original = request ? source : field;
   const targetId = request && draft.copy ? "draft-" + objectId : objectId;
+  const optionName = (id: string) => field?.options.find(o => o.id === id)?.name ?? (id || "No default");
+  const settings = request ? {
+    before: { name: original?.name, group: draft.group, member: draft.before, id: objectId },
+    after: { name: draft.name, group: draft.group, member: draft.after, id: targetId },
+  } : {
+    before: { option: optionName(draft.optionId), default: optionName(draft.beforeDefault), required: draft.beforeRequired, available: example ? true : undefined },
+    after: { option: draft.name, default: draft.afterDefault === draft.optionId ? draft.name : optionName(draft.afterDefault),
+      required: draft.afterRequired, available: draft.disabled ? false : example ? true : undefined },
+  };
   return <section className="panel stack">
     <h2>Predicted membership</h2>
-    <p>Probes illustrate the rule types. Policy rows use your queue JQL. Expand a rule for details.
-      Only a loaded issue has a Jira baseline. All draft results need verification.</p>
-    <details><summary>Apply and restore · #{targetId}</summary>
+    <p className="muted">Probes are example filters. Policy rows use your queues. Only loaded issues have a Jira baseline. Verify all draft results.</p>
+    <div className="migration-links" aria-label="Jump to a migration case">
+      {cases.map((item, i) => {
+        const affected = item.rows.filter(row => row.status === "Affected");
+        const probes = affected.filter(row => row.probe).length;
+        const uncertain = item.rows.filter(row => (example || !row.probe) && ["Needs review", "Baseline differs"].includes(row.status)).length;
+        const creation = item.rows.find(row => row.status === "Creation blocked" || row.status === "Creation enabled")?.status;
+        const changes = example ? count(probes, "probe") + " changed" : count(affected.length - probes, "queue") + " changed";
+        return <button key={item.id} onClick={() => document.getElementById("migration-" + i)?.scrollIntoView()}>
+          <span>{item.title}</span><Badge tone={creation === "Creation blocked" ? "danger" : uncertain ? "warning" : affected.length || creation ? "info" : "neutral"}>
+            {creation ?? [changes, !example && probes && count(probes, "probe"), uncertain && uncertain + " to review"].filter(Boolean).join(" · ")}
+          </Badge>
+        </button>;
+      })}
+    </div>
+    <details><summary>Apply and restore · {original?.name}</summary>
       <p>1. Record the original settings for {policy.domain.project.key} / {policy.domain.issueType.name} · policy v{policy.revision}.</p>
-      <code>{JSON.stringify(original)}</code>
-      <p>2. Review the proposed {request ? "request type and group" : "option, default and required setting"}.</p>
-      <code>{JSON.stringify(draft)}</code>
-      <p>3. In a test project, apply manually. Check existing requests and use distinct new requests for future cases.</p>
-      <p>4. Restore the previous settings in reverse order. {request && draft.copy && "Remove the test copy only after checking its requests."}</p>
+      <SettingsTable {...settings} />
+      {!request && <p>{field?.name} · cf[{objectId}] · option #{draft.optionId}</p>}
+      <details><summary>Source and draft values</summary><code>{JSON.stringify(original)}</code><code>{JSON.stringify(draft)}</code></details>
+      <p>2. In a test project, apply manually. Check existing requests and use distinct new requests for future cases.</p>
+      <p>3. Restore the previous settings in reverse order. {request && draft.copy && "Remove the test copy only after checking its requests."}</p>
     </details>
     {inputs?.samples && <>
       <p>{existing.length} relevant requests out of {inputs.total} visible · counts can overlap. Examples are separate.</p>
@@ -68,14 +91,14 @@ function Results({ run, policy, inputs, start, draft, objectId, example }: Props
         {visible.map(c => <option key={c.id}>{c.id}</option>)}
       </select></label>}
     </>}
-    {cases.map(item => <div key={item.id} className="stack change-row">
+    {cases.map((item, i) => <div key={item.id} id={"migration-" + i} className="stack change-row">
       <div className="row between wrap">
         <h3>{item.id} · {item.title}</h3>
         <Badge>{item.existing ? "Jira issue" : "Modeled example"}</Badge>
       </div>
       <p>{item.before} → {item.after}</p>
       {!example && <div className="row wrap">
-        {item.existing ? <IssueLookup issueKey={item.id} start={start} /> :
+        {item.existing ? <IssueLookup issueKey={item.id} start={start} domain={policy.domain} /> :
           <label>Jira key for {item.id}<input value={keys[item.id] ?? ""} onChange={e => {
             setKeys({ ...keys, [item.id]: e.target.value }); setReview(undefined);
           }} /></label>}
@@ -156,7 +179,7 @@ function Results({ run, policy, inputs, start, draft, objectId, example }: Props
       <div className="scroll">
         <table aria-label={item.title}>
           <thead><tr><th>Rule</th><th>Before</th><th>Draft</th><th>Impact</th></tr></thead>
-          <tbody>{item.rows.map(row => <tr key={row.id}>
+          <tbody>{item.rows.map(row => <tr key={row.id} className={row.status === "Affected" ? "selected-row" : row.status === "Creation blocked" ? "at-risk" : ""}>
             <td><details><summary>{row.name} · {row.probe ? "Probe" : "Policy"}</summary>
               <code>{row.jql}</code>
               <p>Before · {row.current.reasons.join(" · ")}</p>
@@ -224,7 +247,7 @@ function TypeEditor({ policy, inputs, start, example, types, source, scope }: Pr
           value={draft.after} set={after => set({ ...draft, after })} />
       </div>
     </section>
-    <Results key={fingerprint(draft)} policy={policy} inputs={inputs} start={start} example={example} objectId={source.id} draft={draft}
+    <Results key={fingerprint(draft)} policy={policy} inputs={inputs} start={start} example={example} source={source} objectId={source.id} draft={draft}
       run={sample => requestMigration(policy, types, source, draft, sample)} />
   </>;
 }
@@ -237,7 +260,7 @@ function FieldEditor({ policy, inputs, start, example, field, scope }: Props & {
   const choices = field.options.map(o => <option key={o.id} value={o.id}>{o.name} (#{o.id})</option>);
   return <>
     <section className="panel stack">
-      <h2>Single-select field · cf[{field.id}]</h2>
+      <h2>Single-select field · {field.name}</h2>
       <DraftButtons scope={[scope, policy.id, "field", field.id].join(":")} source={policy} draft={draft} restore={set} />
       <div className="field-grid">
         <label>Current option
@@ -280,12 +303,12 @@ export default function Migrations({ policy, synthetic, start, scope }: { policy
   const fields = example ? [{ id: "12345", name: "Delivery", options: [{ id: "71", name: "Courier" }, { id: "72", name: "Pickup" }] }]
     : domain.selects ?? [];
   const choices = request ? types.filter(t => t.issueTypeId === domain.issueType.id) : fields;
-  const id = sample?.requestTypeId ?? (selected || choices[0]?.id);
+  const id = (request && sample?.requestTypeId) || selected || choices[0]?.id;
   const type = types.find(t => t.id === id);
   const field = fields.find(f => f.id === id);
   const context = example ? { ...policy, queues: [], domain: { ...domain, selects: fields } } : policy;
   const reset = () => { setSelected(""); setInputs(undefined); };
-  return <div className="stack">
+  return <div className="stack migrations">
     <section className="panel stack">
       <div className="row between wrap">
         <h2>Preview a migration</h2>
@@ -293,8 +316,8 @@ export default function Migrations({ policy, synthetic, start, scope }: { policy
       </div>
       <div className="row between wrap">
         <div className="segmented">
-          <button aria-pressed={request} onClick={() => { setRequest(true); reset(); }}>Request types</button>
-          <button aria-pressed={!request} onClick={() => { setRequest(false); reset(); }}>Field options</button>
+          <button aria-pressed={request} onClick={() => { if (!request) { setRequest(true); reset(); } }}>Request types</button>
+          <button aria-pressed={!request} onClick={() => { if (request) { setRequest(false); reset(); } }}>Field options</button>
         </div>
         {!synthetic && <label className="check"><input type="checkbox" checked={example}
           onChange={e => { setExample(e.target.checked); reset(); }} />Use example data</label>}
@@ -308,7 +331,7 @@ export default function Migrations({ policy, synthetic, start, scope }: { policy
           {!windowDays && <label>Representative issue key (optional)
             <input value={key} onChange={e => { setKey(e.target.value); reset(); }} />
           </label>}
-          <button onClick={() => {
+          <button className="primary" onClick={() => {
             reset();
             start("Loading Jira migration inputs", async ({ signal }) => {
               const result = await client.migrationInputs(policy, request, windowDays ? undefined : key.trim() || undefined,
@@ -319,16 +342,19 @@ export default function Migrations({ policy, synthetic, start, scope }: { policy
           }}>Load Jira inputs</button>
         </div>
         {inputs?.diagnostics?.map(d => <Notice key={d} tone="warning">{d}</Notice>)}
-        {inputs && <p className="muted">Policy v{policy.revision} · Current user · {inputs.observedAt}</p>}
+        {inputs && <p className="muted">{policy.revision ? "Policy v" + policy.revision : "Draft policy"} · Current user · {inputs.observedAt}</p>}
       </>}
       {choices.length ? <label>{request ? "Source request type" : "Field in this context"}
-        <select value={id} disabled={!!sample?.requestTypeId} onChange={e => setSelected(e.target.value)}>
+        <select value={id} disabled={request && !!sample?.requestTypeId} onChange={e => setSelected(e.target.value)}>
           {choices.map(choice => <option key={choice.id} value={choice.id}>{choice.name} (#{choice.id})</option>)}
         </select>
       </label> : <Notice tone="info">{request && !inputs ? "Load the request types visible to you or use example data."
+        : request ? `No request types are visible for ${domain.issueType.name}. Switch work type in Policy, try Field options, or use example data.`
         : "No supported options visible for this work type. Check permissions and field context or use example data."}</Notice>}
     </section>
-    {request && type && <TypeEditor key={type.id} policy={context} scope={scope} inputs={inputs} start={start} example={example} types={types} source={type} />}
-    {!request && field && <FieldEditor key={String(example) + field.id + inputs?.observedAt} policy={context} scope={scope} inputs={inputs} start={start} example={example} field={field} />}
+    <div className="migration-layout">
+      {request && type && <TypeEditor key={type.id} policy={context} scope={scope} inputs={inputs} start={start} example={example} types={types} source={type} />}
+      {!request && field && <FieldEditor key={String(example) + field.id + inputs?.observedAt} policy={context} scope={scope} inputs={inputs} start={start} example={example} field={field} />}
+    </div>
   </div>;
 }

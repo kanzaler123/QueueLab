@@ -31,7 +31,7 @@ export function FlowEditor({ domain, flow: f, queues, update }: {
   const setEvents = ([event, ...later]: typeof events) => update({ event, later });
   const editEvent = (i: number, patch: Partial<typeof events[number]>) =>
     setEvents(events.map((event, j) => i === j ? { ...event, ...patch } : event));
-  return <section className="panel stack">
+  return <section className="panel stack" id="scenario">
     <h2>Scenario settings</h2>
     <details><summary>Request and business requirements</summary>
       <div className="field-grid">
@@ -59,7 +59,7 @@ export function FlowEditor({ domain, flow: f, queues, update }: {
           onChange={e => update({ checkOnboarding: e.target.checked })} />Require pause and recovery, urgent coverage and onboarding exclusions</label>
       </div>
     </details>
-    <details><summary>Workflow and recovery</summary>
+    <details id="workflow-transitions"><summary>Workflow and recovery</summary>
       <div className="stack">
         <p>Use transitions and prerequisites confirmed by an administrator. Status names alone do not establish permission.</p>
         <div className="field-grid">{selection("Starting status", "initial")}{selection("Waiting status", "waiting")}</div>
@@ -169,7 +169,7 @@ export function FlowEditor({ domain, flow: f, queues, update }: {
             onChange={e => update({ [key]: e.target.value })} />
         </label>)}
         {(["created", "evaluated", "resume"] as const).map((key, i) => <label key={key}>
-          {["Created at", "Automation runs at", "Start date event"][i]}
+          {["Created at", "Automation runs at", f.type.id === "example" ? "Start date event" : "Recovery event"][i]}
           <input type="datetime-local" value={f[key]} onChange={e => update({ [key]: e.target.value })} />
         </label>)}
         <label>Calendar time zone<select value={cal.zone} onChange={e => patchCalendar({ zone: e.target.value as typeof cal.zone })}>
@@ -188,7 +188,7 @@ export function FlowEditor({ domain, flow: f, queues, update }: {
     <details><summary>Queue JQL and repair drafts</summary>
       <p>Clear an override to use the generated expression shown in the field.</p>
       {!!queues.length && <div className="field-grid">{(["queue", "urgent"] as const).map(key =>
-        <label key={key}>{key === "queue" ? "Onboarding" : "Urgent"} policy source
+        <label key={key}>{key === "queue" ? "Primary" : "Urgent"} policy source
           <select value={f.queueSources?.[key]?.id ?? ""} onChange={e => {
             const q = queues.find(item => item.id === e.target.value);
             const queueSources = { ...f.queueSources };
@@ -202,7 +202,7 @@ export function FlowEditor({ domain, flow: f, queues, update }: {
         </label>)}</div>}
       <div className="stack">
         {(["queue", "urgent", "narrow", "broad", "exception"] as const).map((key, i) => <label key={key}>
-          {["Onboarding JQL", "Urgent JQL", "Narrow exception JQL", "Drop SLA filter JQL", "Skip automation when"][i]}
+          {[f.type.id === "example" ? "Onboarding JQL" : "Primary queue JQL", "Urgent JQL", "Narrow exception JQL", "Drop SLA filter JQL", "Skip automation when"][i]}
           <textarea rows={2} value={f[key]} placeholder={x[key]} onChange={e => {
             const queueSources = { ...f.queueSources };
             if (!e.target.value) delete queueSources[key];

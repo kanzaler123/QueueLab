@@ -52,6 +52,12 @@ export const scan = async (policy: Policy, queueId: string, jql: string, created
 export const reviewScan = async (policy: Policy, scan: ImpactScan) => unpack(await (await bridge())("reviewScan", { policy, scan }));
 export const lookup = async (key: string, flow = false, selectIds?: string[]) =>
   unpack(await (await bridge())("lookup", { key, flow, selectIds }));
+export async function resolveIssueKeys(refs: string[], issueTypeId: string) {
+  const keys = [...new Set(refs.filter(ref => ref.includes("-")).map(ref => ref.toUpperCase()))];
+  const ids = await (await bridge())("resolveIssueKeys", { keys, issueTypeId });
+  const byKey = new Map(keys.map((key, i) => [key, ids[i]]));
+  return refs.map(ref => byKey.get(ref.toUpperCase()) ?? ref);
+}
 export const migrationInputs = async (policy: Policy, requestTypes: boolean, key?: string, windowDays?: number) =>
   unpack(await (await bridge())("migrationInputs", { policy, requestTypes, key, windowDays }));
 export const oracle = async (policy: Policy, issueIds: string[]) => unpack(await (await bridge())("oracle", { policy, issueIds }));

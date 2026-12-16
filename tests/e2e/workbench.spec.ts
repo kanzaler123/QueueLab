@@ -9,13 +9,15 @@ test("checks a gap, compares a generated candidate and saves only the draft", as
   await expect(page.getByText("6 of 8 in-scope cases passed the model check.")).toBeVisible();
   await expect(page.getByText("Passed", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Failed 2" }).click();
-  await page.getByRole("button", { name: "High priority, OTHER labels, Gap" }).click();
+  await page.getByRole("button", { name: "High priority, Unlisted labels, Gap" }).click();
   await expect(page.getByText("Fallback only", { exact: true })).toBeVisible();
   await expect(page.locator(".overview .badge.neutral")).toHaveText("Not run");
   await expect(page.locator(".case-detail .badge.neutral").first()).toHaveText("Model only");
   await page.getByRole("button", { name: "Compare change" }).click();
-  await page.getByLabel("Queue to change").selectOption({ label: "General support · business" });
-  await page.getByRole("button", { name: "Suggest JQL" }).click();
+  await page.getByRole("button", { name: "Suggest a fix for General support" }).click();
+  await expect(page.getByLabel("Queue to change")).toHaveValue("draft-general");
+  await expect(page.getByRole("button", { name: "Compare candidate" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Suggest JQL" })).toBeEnabled();
   await page.getByRole("button", { name: "Compare candidate" }).click();
   await expect(page.getByText("Resolved cases (2)")).toBeVisible();
   await expect(page.getByText("Changed outside scope (0)")).toBeVisible();
@@ -57,6 +59,56 @@ test("keeps the acknowledged revision if the project read after a save fails", a
   await save.click();
   await expect(page.getByText("v2", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Next revision" })).toBeVisible();
+});
+
+test("checks team coverage from first use and accepts a visible Jira key in a policy", async ({ page }) => {
+  await page.route("**/packages/client/index.ts*", route => route.fulfill({
+    contentType: "application/javascript",
+    body: `
+      import * as preview from "./preview.ts";
+      export const check = preview.check;
+      export function load() {
+        const data = preview.load();
+        const queues = data.policy.queues.map(q => ({ ...q, kind: "native", role: "observer" }));
+        queues.push({ id: "4", name: "Assigned to me", kind: "native", role: "observer", jql: "assignee = currentUser()" });
+        queues.push({ id: "5", name: "Open requests", kind: "native", role: "observer", jql: "resolution IS EMPTY" });
+        return { ...data, mode: "jira", nativeQueues: queues, policy: { ...data.policy, queues,
+          requireFallback: false, targets: [], exclusive: [], regressions: [] } };
+      }
+      export function resolveIssueKeys(keys, type) {
+        if (keys.join() !== "DEMO-7" || type !== "101") throw new Error("Wrong issue");
+        return ["9001"];
+      }
+    `,
+  }));
+  await page.setViewportSize({ width: 390, height: 820 });
+  await page.reload();
+  const run = page.getByRole("button", { name: "Run check" });
+  await expect(run).toBeDisabled();
+  await expect(page.getByText(/1 included filter needs review/)).toBeVisible();
+  await page.getByLabel("Use of Open requests").selectOption("business");
+  await page.getByLabel("Use of Assigned to me").selectOption("");
+  await expect(page.getByText(/1 included filter needs review/)).toHaveCount(0);
+  await run.click();
+  await page.getByRole("button", { name: "Check unresolved only" }).click();
+  await expect(page.getByText("Model checks passed")).toBeVisible();
+  await page.getByRole("button", { name: "Adjust queues & scope" }).click();
+  await expect(page.getByLabel("Requests to check")).toHaveValue(/resolution IS EMPTY$/);
+  await page.getByLabel("Requests to check").selectOption({ label: "All, including resolved" });
+  await page.getByLabel("Use of Open requests").selectOption("");
+  await page.getByLabel("Use of General support").selectOption("business");
+  await run.click();
+  await expect(page.getByText("4 of 8 in-scope cases passed the model check.")).toBeVisible();
+  await expect(page.getByText("Unsaved edits")).toBeVisible();
+  const policy = page.getByRole("button", { name: "Policy", exact: true });
+  await policy.click();
+  await page.getByRole("button", { name: "Add issue" }).click();
+  await page.getByLabel("Issue ID or key").fill("DEMO-7");
+  await page.getByLabel("Target queue").selectOption("draft-priority");
+  await page.getByRole("button", { name: "Check without saving" }).click();
+  await expect(page.getByText("4 of 8 in-scope cases passed the model check.")).toBeVisible();
+  await policy.click();
+  await expect(page.getByLabel("Issue ID or key")).toHaveValue("9001");
 });
 
 test("guides an empty service desk through the missed request and fixes without Jira writes", async ({ page }) => {
@@ -102,6 +154,38 @@ test("guides an empty service desk through the missed request and fixes without 
   await page.getByRole("button", { name: "Back to workbench" }).click();
   await expect(page.getByText("Project metadata unavailable")).toBeVisible();
   await expect(page.getByRole("button", { name: "Run check" })).toBeDisabled();
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  await expect(page.getByLabel("Queue to change")).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit Billing example" }).click();
+  await page.getByLabel("Starting rule").selectOption({ label: "Include empty labels" });
+  const compare = page.getByRole("button", { name: "Compare candidate" });
+  const result = page.getByRole("status");
+  await compare.click();
+  await expect(result).toContainText("5/5 samples passed · 75/80 generated cases passed");
+  await expect(result).toContainText("an unlisted label");
+  const filter = page.getByLabel("Candidate JQL");
+  const edited = "project = 100 AND issuetype = 101 AND resolution IS EMPTY AND labels = payments";
+  await filter.fill(edited);
+  await expect(result).toHaveCount(0);
+  await compare.click();
+  await expect(result).toContainText("Neither team sees Charged twice");
+  await expect(result).toContainText("New gap · Charged twice (billing) · No match · labels = payments");
+  await expect(result).toContainText("Both teams see Checkout down");
+  await expect(request).toContainText("New gap");
+  await page.getByRole("button", { name: "Try suggested fix" }).click();
+  await expect(result).toContainText("40/40 generated cases passed · 0 other cases changed");
+  await expect(request).toContainText("Covered");
+  await page.getByRole("button", { name: "Restore my filter" }).click();
+  await expect(filter).toHaveValue(edited);
+  await expect(request).toContainText("New gap");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await filter.fill("assignee = currentUser()");
+  await compare.click();
+  await expect(result).toContainText("Could not check this filter");
+  await expect(request).toHaveCount(0);
+  await page.getByRole("button", { name: "Compare my queues" }).click();
+  await page.getByRole("button", { name: "Set up my queues" }).click();
+  await expect(page.getByRole("button", { name: "Add draft" })).toBeInViewport();
 });
 
 test("walks through all billing rules without replacing a working policy or candidate", async ({ page }) => {
@@ -130,6 +214,15 @@ test("walks through all billing rules without replacing a working policy or cand
     await expect(page.getByText(/tagged only .*refund/)).toHaveCount(rule === "Include empty labels" ? 1 : 0);
   }
   await expect(page.locator("details code").last()).toContainText("priority IN (1, 2, 3, 4, 5)");
+  await page.getByRole("button", { name: "Edit & compare" }).click();
+  await expect(page.getByLabel("Candidate JQL")).toHaveValue(/priority IN \(1, 2, 3, 4, 5\)/);
+  await page.getByRole("button", { name: "Compare candidate" }).click();
+  await expect(page.getByRole("status")).toContainText("40/40 generated cases passed · 0 other cases changed");
+  await page.getByLabel("Candidate JQL").fill("labels = billing");
+  await page.getByRole("button", { name: "Back to example" }).click();
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  await expect(page.getByLabel("Candidate JQL")).toHaveValue("labels = billing");
+  await page.getByRole("button", { name: "Back to example" }).click();
   await page.getByRole("button", { name: "Back to workbench" }).click();
   await expect(page.getByRole("heading", { name: "My unsaved policy" })).toBeVisible();
   await page.getByRole("button", { name: "Compare", exact: true }).click();
@@ -143,6 +236,9 @@ test("keeps the candidate but invalidates evidence when adding a regression issu
   await page.getByLabel("Queue to change").selectOption("draft-general");
   await page.getByLabel("Candidate JQL").fill(jql);
   await page.getByRole("button", { name: "Compare candidate" }).click();
+  await expect(page.getByText("Impact on the model")).toBeVisible();
+  await page.getByRole("button", { name: "Policy", exact: true }).click();
+  await compare.click();
   await expect(page.getByText("Impact on the model")).toBeVisible();
   await page.getByRole("button", { name: "Policy", exact: true }).click();
   await page.getByRole("button", { name: "Add issue" }).click();
@@ -286,6 +382,9 @@ test("previews type and field migrations while keeping stored and future cases s
   await page.getByLabel("Disable this option").check();
   await expect(page.getByRole("table", { name: /option selected/ }).getByText("Creation blocked")).toHaveCount(3);
   await page.getByLabel("Draft option name").fill("Express");
+  await page.getByRole("button", { name: "Workbench" }).click();
+  await page.getByRole("button", { name: "Migrations" }).click();
+  await expect(page.getByLabel("Draft option name")).toHaveValue("Express");
   await page.getByRole("button", { name: "Save local draft" }).click();
   await page.getByLabel("Draft option name").fill("Changed");
   await page.getByRole("button", { name: "Restore local draft" }).click();
@@ -532,7 +631,7 @@ test("scans without IDs, filters gaps, opens native evidence and clears stale re
         if ([...Object.keys(extra), ...(options.business ?? [])].some(id => !policy.queues.some(q => q.id === id))) {
           throw new Error("Scan references a removed queue");
         }
-        const base = { unknownBefore: [], unknownAfter: [], unknownTargets: [], violations: [] };
+        const base = { issueTypeId: "101", unknownBefore: [], unknownAfter: [], unknownTargets: [], violations: [] };
         return { createdWithinDays, change: { queueId }, changes: [{ queueId }], diagnostics: [], rows: [
           { ...base, key: "DEMO-1", id: "1", before: [queueId], after: ["draft-all"], outcome: "New gap" },
           { ...base, key: "DEMO-2", id: "2", before: [], after: [queueId], outcome: "Restored" },
@@ -557,6 +656,8 @@ test("scans without IDs, filters gaps, opens native evidence and clears stale re
   await expect(page.getByText(/Created in the last 30 days/)).toBeVisible();
   await page.getByRole("button", { name: "Verify native lists" }).click();
   await expect(page.getByText("Native review incomplete")).toBeVisible();
+  await page.getByRole("button", { name: "Policy", exact: true }).click();
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
   await expect(page.getByText(/No confirmed matches.*Queue limit reached/)).toBeVisible();
   await page.getByRole("button", { name: "New gaps 1" }).click();
   await expect(page.getByRole("button", { name: "DEMO-2" })).toHaveCount(0);
@@ -594,6 +695,9 @@ test("scans without IDs, filters gaps, opens native evidence and clears stale re
   await page.getByRole("button", { name: "Compare", exact: true }).click();
   await page.getByRole("button", { name: "Scan issues" }).click();
   await expect(page.getByText(/Created in the last 30 days/)).toBeVisible();
+  await page.getByRole("button", { name: "Keep current membership" }).first().click();
+  await expect(page.getByText(/DEMO-1 .*must enter General support/)).toBeVisible();
+  await expect(page.getByLabel("Expected membership").last()).toHaveValue("true");
   await page.getByRole("button", { name: "Jira checks" }).click();
   await page.getByLabel("Jira issue key").fill("DEMO-2");
   await page.getByRole("button", { name: "Find issue" }).click();
@@ -654,6 +758,8 @@ test("separates historical SLA cycles from active goals and keeps recovery bound
   const reopened = page.getByRole("row").filter({ hasText: /Time to resolution.*1970-01-01T00:00:00\.690Z/ });
   await expect(reopened.locator("td")).toHaveText(["No baseline", /Paused/, "First seen on recheck"]);
   await page.getByRole("button", { name: "Use latest as baseline" }).click();
+  await page.getByRole("button", { name: "Workbench" }).click();
+  await page.getByRole("button", { name: "Jira checks" }).click();
   await expect(page.getByLabel("SLA request key")).toHaveValue("DEMO-1");
   await page.getByRole("button", { name: "Read cycles again" }).click();
   await expect(reopened.locator("td")).toHaveText([/Paused/, /Running/, "Same goal on active cycle"]);
@@ -661,6 +767,9 @@ test("separates historical SLA cycles from active goals and keeps recovery bound
   await page.getByRole("button", { name: "Simulate" }).click();
   await page.getByRole("button", { name: "Read project types" }).click();
   await page.getByRole("combobox", { name: "Request type", exact: true }).selectOption("9");
+  await page.getByRole("button", { name: "Review transitions" }).click();
+  await expect(page.getByLabel("Permission and validators").first()).toHaveValue("unknown");
+  await expect(page.locator(".flow-strip")).toContainText("Unverified");
   await page.getByRole("button", { name: "Baseline", exact: true }).click();
   await page.getByText("Request and business requirements").click();
   await page.getByLabel("New request default · Delivery").selectOption("71");
@@ -880,7 +989,9 @@ test("removes stale Jira confirmation when the linked issue no longer represents
       export function load() { return { ...preview.load(), mode: "jira", canCreate: true }; }
       export const check = preview.check;
       let reads = 0;
-      export function oracle(policy) {
+      export function resolveIssueKeys(refs) { return refs.map(ref => ref === "DEMO-10" ? "10" : ref); }
+      export function oracle(policy, ids) {
+        if (ids.join() !== "10") throw new Error("Expected one issue");
         const fields = { projectId: "100", issueTypeId: "101", priorityId: "1", labels: reads++ % 2 ? ["VIP"] : [] };
         return { engineVersion, sourceFingerprint: policy.sourceFingerprint, policyFingerprint: fingerprint(policy),
           issues: [{ id: "10", key: "DEMO-10", fields }], rows: [], status: "JIRA_CONFIRMED", diagnostics: [] };
@@ -892,7 +1003,7 @@ test("removes stale Jira confirmation when the linked issue no longer represents
   await page.getByRole("button", { name: "High priority, Empty labels, Gap" }).click();
   const verify = page.getByRole("button", { name: "Verify in Jira" });
   await verify.click();
-  await page.getByLabel("Jira issue IDs").fill("10");
+  await page.getByLabel("Jira issue IDs").fill("demo-10, 10");
   const run = page.getByRole("button", { name: "Run Jira checks" });
   await run.click();
   await expect(page.getByText(/DEMO-10 confirms/)).toBeVisible();
@@ -900,7 +1011,8 @@ test("removes stale Jira confirmation when the linked issue no longer represents
   await workbench.click();
   await expect(page.getByText("Test issue ID · 10")).toBeVisible();
   await verify.click();
-  await page.getByLabel("Jira issue IDs").fill("10");
+  await page.getByRole("button", { name: "Use linked issue 10" }).click();
+  await expect(page.getByLabel("Jira issue IDs")).toHaveValue("10");
   await run.click();
   await expect(page.getByText(/was not confirmed/)).toBeVisible();
   await workbench.click();
@@ -917,6 +1029,8 @@ test("removes stale Jira confirmation when the linked issue no longer represents
   await page.getByRole("button", { name: "Run check" }).click();
   await page.getByRole("button", { name: "Normal priority, Empty labels, Pass" }).click();
   await verify.click();
+  await expect(page.locator("#verify-case")).toContainText("Normal priority");
+  await expect(page.getByText(/DEMO-10 confirms/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Preview this case" })).toHaveCount(0);
 });
 
@@ -972,13 +1086,13 @@ test("checks edited queues, isolates OTHER and refuses unsupported filters", asy
   const remove = page.getByRole("button", { name: "Remove expectation" });
   while (await remove.count()) await remove.first().click();
   await page.getByRole("button", { name: "Check without saving" }).click();
-  await expect(page.getByRole("button", { name: "High priority, OTHER labels, Gap" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "High priority, Unlisted labels, Gap" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Normal priority, Empty labels, Pass" })).toBeVisible();
   await page.getByRole("button", { name: "Policy", exact: true }).click();
   await page.getByLabel("JQL for General support").fill("assignee = currentUser()");
   await page.getByRole("button", { name: "Check without saving" }).click();
   await expect(page.getByRole("heading", { name: "Model check incomplete" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /priority, OTHER labels, Pass/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /priority, Unlisted labels, Pass/ })).toHaveCount(0);
 });
 
 test("reports lost target membership despite coverage by a new queue", async ({ page }) => {
@@ -1007,7 +1121,7 @@ test("an OTHER expectation excludes labels referenced only outside the scope", a
   const scope = page.getByLabel("In-scope requests (JQL)");
   await scope.fill((await scope.inputValue()) + ' AND (labels != "outside" OR labels IS EMPTY)');
   await page.getByRole("button", { name: "Check without saving" }).click();
-  await page.getByRole("button", { name: "High priority, OTHER labels, Gap" }).click();
+  await page.getByRole("button", { name: "High priority, Unlisted labels, Gap" }).click();
   await page.getByRole("button", { name: "Add expectation" }).click();
   const when = page.getByLabel("When JQL").last();
   await expect(when).toHaveValue(/labels NOT IN \("outside", "vip"\)/i);

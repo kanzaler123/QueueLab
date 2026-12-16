@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
-import { ArrowRight, Copy, ExternalLink, GitCompareArrows, RefreshCw, WandSparkles } from "lucide-react";
+import { ArrowRight, ExternalLink, GitCompareArrows, RefreshCw, WandSparkles } from "lucide-react";
 import * as client from "../../../packages/client";
 import { fingerprint, maxJqlLength, type CandidateResult, type Domain, type Fields, type ImpactRow, type ImpactScan, type Policy, type Witness } from "../../../packages/contracts";
 import { IssueLookup } from "./JiraChecks";
+import { JqlHint, useCompiler } from "./PolicyEditor";
 import { Badge, CopyButton, DraftButtons, JiraBadge, Notice, count, download, labelName, priorityName, workflowName, type StartTask } from "./ui";
 
 const PAGE_LIMIT = 50;
@@ -67,9 +68,12 @@ function PagedList<T>({ items, total, render }: { items: T[]; total?: number; re
   );
 }
 
-function Changes({ domain, result, queueName }: { domain: Domain; result: CandidateResult; queueName: string }) {
+function Changes({ domain, result, queueName, children }: {
+  domain: Domain; result: CandidateResult; queueName: string; children: React.ReactNode;
+}) {
   const { before, after, outsideScope, newFailures, resolved } = result;
   const outsideTotal = result.outsideScopeCount ?? outsideScope.length;
+  const failure = newFailures[0] ?? after.witnesses[0];
   const label = (fields: Fields) => [
     fields.projectId !== domain.project.id && `Project ${fields.projectId}`,
     fields.issueTypeId !== domain.issueType.id && `Type ${fields.issueTypeId}`,
@@ -88,18 +92,23 @@ function Changes({ domain, result, queueName }: { domain: Domain; result: Candid
     <section className="panel stack">
       <div className="row between wrap">
         <h2>Impact on the model · {queueName} change only</h2>
-        <JiraBadge status={result.jiraStatus} />
+        {result.jiraStatus === "JIRA_CONFIRMED" && !result.safe
+          ? <Badge tone="info">Jira agrees with the prediction</Badge> : <JiraBadge status={result.jiraStatus} />}
       </div>
-      <div className="row wrap comparison-status">
+      <div id="comparison-summary" className="row wrap comparison-status">
         <span>{count(before.witnesses.length, "failing case")}</span><ArrowRight size={18} />
         <strong>{count(after.witnesses.length, "failing case")}</strong>
         <Badge tone={after.model.status === "UNKNOWN" ? "warning" : result.safe ? "success" : "danger"}>
           {after.model.status === "UNKNOWN" ? "Incomplete" : result.safe ? "Model checks passed" : "Needs review"}
         </Badge>
       </div>
+      {failure && <p><strong>{newFailures.length ? "New problem" : "Still failing"}</strong> · {label(failure.fields)} · {failure.fallbackOnly && failure.violations.some(v => v.kind === "coverage")
+        ? "Only the backup list sees this request. Include it in a team’s filter."
+        : failure.violations.map(v => v.message).join(" ")}</p>}
       {[...after.model.unsupported, ...result.diagnostics].map((d, i) => <Notice key={i} tone="warning">{d}</Notice>)}
       {[...result.parseErrors, ...result.expectationFailures].map((d, i) => <Notice key={i} tone="danger">{d}</Notice>)}
       {outsideTotal > 0 && <Notice tone="danger">This filter changes {count(outsideTotal, "model case")} outside the selected scope or field values. Expand Changed outside scope to review them.</Notice>}
+      {children}
       {result.resultFingerprint && <details className="change-row">
         <summary>Comparison evidence</summary>
         <p>{count(result.observedIssueCount ?? 0, "observed Jira issue")}</p>
@@ -108,30 +117,32 @@ function Changes({ domain, result, queueName }: { domain: Domain; result: Candid
           <CopyButton value={result.resultFingerprint} label="result fingerprint" />
         </div>
       </details>}
-      {rows.map(row => <details key={row.name} className="change-row">
+      <div className="change-totals">{rows.map(row => <details key={row.name} className="change-row">
         <summary>{row.name} ({row.total})</summary>
         <PagedList items={row.fields} total={row.total} render={(fields, i) => <p key={i}>{label(fields)}</p>} />
-      </details>)}
+      </details>)}</div>
       {[{ name: "New failures", items: newFailures }, { name: "All candidate failures", items: after.witnesses }].map(row =>
-        <details key={row.name} className="change-row" open={row.items.length > 0}>
+        <details key={row.name} className="change-row" open={row.items.length > 0 && (row.items === newFailures || !newFailures.length)}>
           <summary>{row.name} ({row.items.length})</summary>
           <PagedList items={row.items} render={(item, i) =>
             <p key={i}><strong>{label(item.fields)}</strong> · {item.violations.map(v => v.message).join(" ")}</p>} />
         </details>)}
-      <h3>Regression membership changes</h3>
-      <p>Added · {result.addedIssueIds.join(", ") || "None observed"}</p>
-      <p>Removed · {result.removedIssueIds.join(", ") || "None observed"}</p>
+      <div className="row wrap">
+        <h3>Regression membership changes</h3>
+        <span>Added · {result.addedIssueIds.join(", ") || "None observed"}</span>
+        <span>Removed · {result.removedIssueIds.join(", ") || "None observed"}</span>
+      </div>
     </section>
   );
 }
 
 type Review = Awaited<ReturnType<typeof client.reviewScan>>;
 
-function ImpactResults({ report, policy, start, remember, initialReview }: {
-  report: ImpactScan; policy: Policy; start: StartTask; remember: Props["remember"]; initialReview?: Review;
+function ImpactResults({ report, policy, start, remember, review, setReview }: {
+  report: ImpactScan; policy: Policy; start: StartTask; remember: Props["remember"]; review?: Review;
+  setReview: (review?: Review) => void;
 }) {
   const { rows, change, diagnostics } = report;
-  const [review, setReview] = useState(initialReview);
   const verified = new Map(review?.rows.map(r => [r.id, r]));
   const native = policy.queues.filter(q => q.kind === "native");
   const canReview = !report.failedTypes && rows.length > 0 && report.changes.every(c => native.some(q => q.id === c.queueId));
@@ -148,6 +159,8 @@ function ImpactResults({ report, policy, start, remember, initialReview }: {
   const business = policy.queues.filter(q => report.options?.business?.includes(q.id) ?? (q.role === "business"));
   const fallback = policy.queues.filter(q => q.role === "fallback" && !business.includes(q));
   const types = [policy.domain.issueType, ...(policy.domain.issueTypes?.filter(t => report.options?.types?.includes(t.id)) ?? [])];
+  const added = (r: ImpactRow, id: string) => r.after.includes(id) && !r.before.includes(id) && !r.unknownBefore.includes(id);
+  const removed = (r: ImpactRow, id: string) => r.before.includes(id) && !r.after.includes(id) && !r.unknownAfter.includes(id);
   const filters: [string, (row: ImpactRow) => boolean][] = [
     ["All", () => true],
     ["New gaps", r => r.outcome === "New gap"],
@@ -160,10 +173,12 @@ function ImpactResults({ report, policy, start, remember, initialReview }: {
     ["Outside scope", r => r.outcome === "Outside scope"],
     ["Entered scope", r => r.outcome === "Entered scope"],
     ["Left scope", r => r.outcome === "Left scope"],
-    ["Added to selected queue", r => r.after.includes(change.queueId) && !r.before.includes(change.queueId) && !r.unknownBefore.includes(change.queueId)],
-    ["Removed from selected queue", r => r.before.includes(change.queueId) && !r.after.includes(change.queueId) && !r.unknownAfter.includes(change.queueId)],
+    ["Added to selected queue", r => added(r, change.queueId)],
+    ["Removed from selected queue", r => removed(r, change.queueId)],
   ];
-  const selected = rows.filter(filters.find(([name]) => name === filter)![1]);
+  const groups = Object.fromEntries(filters.map(([name, test]) => [name, rows.filter(test)]));
+  const selected = groups[filter];
+  const joined = groups["Added to selected queue"], left = groups["Removed from selected queue"];
   const names = (ids: string[]) => policy.queues.filter(q => ids.includes(q.id))
     .map(q => q.name + (q.kind === "draft" ? " (draft)" : "")).join(", ");
   const membership = (ids: string[], unknown: string[]) => <>
@@ -171,30 +186,50 @@ function ImpactResults({ report, policy, start, remember, initialReview }: {
     {!!unknown.length && <p>Unknown · {names(unknown)}</p>}
   </>;
   return <section className="panel stack">
-    <div className="row between wrap">
-      <h2>Impact on visible issues</h2><Badge tone="info">{!review ? "JQL preview · native recheck pending"
+    <div className="row between wrap" id="scan-summary">
+      <h2>Impact on visible issues</h2><Badge tone="info">{!canReview ? "JQL preview only" : !review ? "JQL preview · native recheck pending"
+        : review.rows.some(r => r.outcome === "Differs") ? "Native lists differ"
         : review.rows.some(r => r.outcome === "Unverified") ? "Native review incomplete" : "Native lists checked"}</Badge>
     </div>
     {report.changes.length > 1 && <p>Combined scan of {report.changes.length} filters. Model and regression checks apply only to the primary change.</p>}
+    {!!rows.length && <div className="row between wrap case-fields">
+      <div>
+        <strong>{names([change.queueId])} · {rows.filter(r => r.before.includes(change.queueId)).length} → {rows.filter(r => r.after.includes(change.queueId)).length} confirmed matches</strong>
+        <p>{left.length} left · {joined.length} entered · {count(groups["New gaps"].length, "new gap")}</p>
+      </div>
+      <CopyButton label="scan summary" text="Copy scan summary" value={[
+        `## ${policy.domain.project.key} · Jira preview · ${report.observedUntil}`,
+        `${rows.length} visible issues checked · ${report.failedTypes ?? 0} work types failed · ${groups.Unknown.length} inconclusive`,
+        ...report.changes.map(c => `**${names([c.queueId])}**\nOriginal · ${c.before}\nDraft · ${c.after}`),
+        `Left ${names([change.queueId])} · ${left.map(r => r.key).join(", ") || "None confirmed"}`,
+        `Entered ${names([change.queueId])} · ${joined.map(r => r.key).join(", ") || "None confirmed"}`,
+        `New gaps · ${groups["New gaps"].map(r => r.key).join(", ") || "None confirmed"}`,
+        "JQL preview only. Recheck the Jira queues before applying changes.",
+      ].join("\n\n")} />
+    </div>}
     <p>{count(rows.length, "issue")} · {policy.domain.project.key} / {types.map(t => t.name).join(", ")} ·
       {report.createdWithinDays ? ` Created in the last ${report.createdWithinDays} days` : " All creation dates"}</p>
+    <details open={!!report.failedTypes}><summary>Search scope and coverage</summary>
     <p>Search complete for {types.length - (report.failedTypes ?? 0)} of {types.length} work types ·
       {report.failedTypes ? " total and unchecked count unknown" : " no truncated pages"}</p>
     <p>Business queues · {names(policy.queues.filter(q => q.role === "business").map(q => q.id))}
       {report.options?.business && " → " + names(report.options.business)}</p>
     {report.options?.allowAbsence && <p>Allowed absence · {report.options.allowAbsence}</p>}
-    <p>Checked {rows.length} · Inconclusive {rows.filter(filters.find(([name]) => name === "Unknown")![1]).length}
+    <p>Checked {rows.length} · Inconclusive {groups.Unknown.length}
       {" · "}Failed work types {report.failedTypes ?? 0} · Unchecked {report.failedTypes ? "unknown" : "0"}</p>
-    <p className="muted">Policy scope · {policy.scope}{report.options?.scope && " → " + report.options.scope} · {report.observedUntil}.
-      Counts can overlap. Select an issue to check its current native queues.</p>
+    <p className="muted">Policy scope · {policy.scope}{report.options?.scope && " → " + report.options.scope}</p>
+    </details>
+    <p className="muted">Snapshot · {report.observedUntil}. Counts can overlap. Select an issue to check its current native queues.</p>
     {diagnostics.map((message, i) => <Notice key={i} tone="warning">{message}</Notice>)}
     <details><summary>Apply manually and restore</summary>
       <p>Keep this tab open. Record the native rules, apply each target in Jira, then recheck here. To roll back, restore the originals in reverse order.</p>
       {report.changes.map((c, i) => <div key={c.queueId}>
-        <strong>{i + 1} · {names([c.queueId])}</strong><p>Original</p><code>{c.before}</code><p>Target</p><code>{c.after}</code>
-        <p>Added · {rows.filter(r => r.after.includes(c.queueId) && !r.before.includes(c.queueId) && !r.unknownBefore.includes(c.queueId))
+        <strong>{i + 1} · {names([c.queueId])}</strong>
+        <p>Original <CopyButton value={c.before} label={names([c.queueId]) + " original JQL"} /></p><code>{c.before}</code>
+        <p>Proposed draft <CopyButton value={c.after} label={names([c.queueId]) + " draft JQL"} /></p><code>{c.after}</code>
+        <p>Added · {rows.filter(r => added(r, c.queueId))
           .map(r => r.key).join(", ") || "None confirmed"}</p>
-        <p>Removed · {rows.filter(r => r.before.includes(c.queueId) && !r.after.includes(c.queueId) && !r.unknownAfter.includes(c.queueId))
+        <p>Removed · {rows.filter(r => removed(r, c.queueId))
           .map(r => r.key).join(", ") || "None confirmed"}</p>
       </div>)}
     </details>
@@ -210,27 +245,38 @@ function ImpactResults({ report, policy, start, remember, initialReview }: {
         scope: policy.scope, queues: policy.queues, targets: policy.targets, exclusive: policy.exclusive, report, recheckedAt: next.observedUntil });
     })}>Recheck and export JQL preview</button>}
     {canReview && <div className="row wrap">
+      {report.changes.some(c => c.before !== c.after) &&
+        <p>Verify native lists after saving the proposed filters in Jira. To check current membership now, select an issue below.</p>}
       <button onClick={() => verify(false)}>Verify native lists</button>
       <button onClick={() => verify(true)}>Recheck and export evidence</button>
       {review && <p>Native queues only · {review.observedAt} · {["Agrees", "Differs", "Unverified"].map(status =>
         status + " " + review.rows.filter(r => r.outcome === status).length).join(" · ")}</p>}
     </div>}
+    {!rows.length && <Notice tone={report.failedTypes ? "warning" : "info"}>
+      {report.failedTypes ? "The search was incomplete. Retry before drawing conclusions." : "No visible requests in this selection. Try a wider time range or another work type."}
+    </Notice>}
     {!!rows.length && <>
-      <p>Selected queue · {rows.filter(r => r.before.includes(change.queueId)).length} confirmed matches before
-        {" → "}{rows.filter(r => r.after.includes(change.queueId)).length} after, across the scan</p>
-      <div className="segmented wrap">
-        {filters.map(([name, test]) => <button key={name} aria-pressed={filter === name} onClick={() => setFilter(name)}>
-          {name} {rows.filter(test).length}
+      <div className="segmented wrap" role="group" aria-label="Filter scan results">
+        {Object.entries(groups).filter(([name, items]) => items.length || ["New gaps", "Rule violations", "Restored", "Unknown"].includes(name)).map(([name, items]) =>
+          <button key={name} disabled={!items.length} aria-pressed={filter === name} onClick={() => setFilter(name)}>
+            {name} {items.length}
         </button>)}
       </div>
       <PagedList key={filter} items={selected} render={row => <div key={row.id} className="change-row stack">
         <div className="row wrap">
-          <IssueLookup issueKey={row.key} start={start} />
+          <IssueLookup issueKey={row.key} domain={policy.domain} start={start} />
           {row.issueTypeId === policy.domain.issueType.id && !row.unknownAfter.includes(change.queueId) &&
-            <button disabled={policy.regressions.some(r => r.issueId === row.id && r.queueId === change.queueId)}
-              onClick={() => remember({ issueId: row.id, queueId: change.queueId, expected: row.after.includes(change.queueId) })}>
-              Remember proposed membership
-            </button>}
+            (policy.regressions.some(r => r.issueId === row.id && r.queueId === change.queueId)
+              ? <Badge>Expectation added</Badge>
+              : <>
+                {(added(row, change.queueId) || removed(row, change.queueId)) &&
+                  <button onClick={() => remember({ issueId: row.id, queueId: change.queueId, expected: row.before.includes(change.queueId) }, row.key)}>
+                    Keep current membership
+                  </button>}
+                <button onClick={() => remember({ issueId: row.id, queueId: change.queueId, expected: row.after.includes(change.queueId) }, row.key)}>
+                  Remember proposed membership
+                </button>
+              </>)}
           {types.length > 1 && <span>{types.find(t => t.id === row.issueTypeId)?.name}</span>}
           <Badge tone={row.outcome === "New gap" ? "danger" : row.outcome === "Unknown" ? "warning" : "neutral"}>{row.outcome}</Badge>
           {row.before.includes(change.queueId) && !row.after.includes(change.queueId) && !row.unknownAfter.includes(change.queueId) && <Badge>Removed from selected queue</Badge>}
@@ -267,49 +313,55 @@ function initialQueueFor(policy: Policy, item?: Witness): string {
 }
 
 type ScanSettings = { extra: Record<string, string>; disabled: string[]; days: string; options: NonNullable<ImpactScan["options"]> };
-export type CandidateDraft = { policy: Policy; queueId: string; jql: string; settings?: ScanSettings; preview?: ImpactScan };
+export type CandidateDraft = {
+  policy: Policy; queueId: string; jql: string; settings?: ScanSettings;
+  result?: CandidateResult; preview?: ImpactScan; review?: Review;
+};
 
 type Props = {
   policy: Policy;
   scope: string;
   draft?: CandidateDraft;
   setDraft: (draft: CandidateDraft) => void;
+  editBilling: () => void;
+  setupQueues: () => void;
   synthetic: boolean;
   item?: Witness;
   start: StartTask;
   stage: (id: string, jql: string) => void;
   recheck: (id: string, jql: string) => void;
-  remember: (expectation: Policy["regressions"][number]) => void;
+  remember: (expectation: Policy["regressions"][number], key: string) => void;
 };
 
-export function Candidate({ policy, draft, setDraft, scope, synthetic, item, start, stage, recheck, remember }: Props) {
+export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, scope, synthetic, item, start, stage, recheck, remember }: Props) {
   const queueId = draft?.queueId ?? initialQueueFor(policy, item);
-  const [result, setResult] = useState<CandidateResult>();
-  const [scan, setScan] = useState<ImpactScan>();
-  const [review, setReview] = useState<Review>();
+  const compiler = useCompiler();
+  const { result, preview: scan, review } = draft?.policy === policy ? draft : {};
+  const [openError, setOpenError] = useState(false);
   const settings: ScanSettings = draft?.settings ?? { extra: {}, disabled: [], options: {}, days: "" };
   const { extra, disabled, options, days } = settings;
   const toggle = (ids: string[], id: string) => ids.includes(id) ? ids.filter(v => v !== id) : [...ids, id];
   const business = policy.queues.filter(q => options.business?.includes(q.id) ?? (q.role === "business")).map(q => q.id);
-  const [copied, setCopied] = useState(false);
+  const needsTeams = !policy.queues.some(q => q.role === "business");
   const queue = policy.queues.find(q => q.id === queueId);
   const jql = draft?.jql ?? queue?.jql ?? "";
+  const setResult = (result?: CandidateResult) => setDraft({ policy, queueId, jql, settings, result, preview: scan, review });
   const update = (next: string, id = queueId) => {
     setDraft({ policy, queueId: id, jql: next, settings: id === queueId ? settings : { ...settings, extra: {}, disabled: [] } });
-    setCopied(false);
-    setResult(undefined);
-    setScan(undefined);
+    setOpenError(false);
   };
+  const suggest = (id: string, witness: Witness) => start("Generating a candidate", async ({ signal }) => {
+    const next = await client.suggest(policy, id, witness);
+    signal.throwIfAborted();
+    if (!next) throw new Error("No supported suggestion for this queue and case. Edit the candidate JQL manually.");
+    update(next, id);
+  });
   const active = Object.fromEntries(Object.entries(extra).filter(([id]) => !disabled.includes(id) && policy.queues.some(q => q.id === id)));
-  const configure = (patch?: Partial<ScanSettings>) => {
-    setDraft({ policy, queueId, jql, settings: { ...settings, ...patch } });
-    if (patch || disabled.includes(queueId) || Object.keys(active).length || options.types?.length ||
+  const combined = disabled.includes(queueId) || Object.keys(active).length || options.types?.length ||
       options.allowAbsence?.trim() || (options.scope ?? policy.scope) !== policy.scope ||
-      policy.queues.some(q => business.includes(q.id) !== (q.role === "business"))) {
-      setCopied(false);
-      setResult(undefined);
-    }
-    setScan(undefined);
+      policy.queues.some(q => business.includes(q.id) !== (q.role === "business"));
+  const configure = (patch?: Partial<ScanSettings>) => {
+    setDraft({ policy, queueId, jql, settings: { ...settings, ...patch }, result: patch || combined ? undefined : result });
   };
   const actionable = result?.safe && result.after.model.complete && result.after.model.status === "PASS_MODEL" &&
     !result.parseErrors.length && !result.expectationFailures.length && (result.outsideScopeCount ?? result.outsideScope.length) === 0 &&
@@ -319,11 +371,22 @@ export function Candidate({ policy, draft, setDraft, scope, synthetic, item, sta
     <div className="stack">
       <section className="panel stack">
         <div className="row between wrap">
-          <h2>Compare a queue change</h2>
+          <h2>Which filter do you want to change?</h2>
           <Badge tone="info">Preview only</Badge>
         </div>
+        {needsTeams && <Notice tone="warning">
+          <p>Select the queues your team monitors before scanning for missed requests.</p>
+          <button onClick={setupQueues}>Choose team queues</button>
+        </Notice>}
         {item && <p>Selected case · <strong>{priorityName(policy.domain, item.fields.priorityId)}</strong> priority
           · Labels <strong>{labelName(item.fields)}</strong></p>}
+        {!queue && item?.violations.some(v => v.kind === "coverage") && <div className="stack">
+          <h3>Which team should see this request?</h3>
+          <div className="row wrap">
+            {policy.queues.filter(q => q.role === "business").map(q =>
+              <button key={q.id} onClick={() => suggest(q.id, item)}><WandSparkles />Suggest a fix for {q.name}</button>)}
+          </div>
+        </div>}
         <label>Queue to change
           <select value={queueId} onChange={event => {
             const next = policy.queues.find(q => q.id === event.target.value);
@@ -333,46 +396,90 @@ export function Candidate({ policy, draft, setDraft, scope, synthetic, item, sta
             {policy.queues.map(q => <option key={q.id} value={q.id}>{q.name} · {q.role}</option>)}
           </select>
         </label>
+        {!queue && !item && <div className="row between wrap">
+          <p className="muted">Pick a queue above to test a change to its filter, or try the Billing rules on five sample requests.</p>
+          <button onClick={editBilling}>Edit Billing example</button>
+        </div>}
         {queue && <>
           {draft && draft.policy !== policy && !result && <Notice tone="info">
             The policy changed. Your candidate JQL is preserved. Compare again to check its impact.
           </Notice>}
           <div className="field-grid diff">
             <div>
-              <h3>{queue.kind === "native" ? "Current Jira JQL" : "Current draft JQL"}</h3>
+              <h3>{queue.kind === "native" ? "Current Jira JQL" : "Current draft JQL"} <CopyButton value={queue.jql} label="original JQL" /></h3>
               <code>{queue.jql}</code>
             </div>
-            <label>Candidate JQL
-              <textarea rows={5} value={jql} onChange={event => update(event.target.value)} />
-            </label>
+            <div>
+              <label>Candidate JQL
+                <textarea rows={4} value={jql} onChange={event => update(event.target.value)} />
+              </label>
+              <JqlHint jql={jql} domain={policy.domain} compiler={compiler} />
+            </div>
           </div>
           {jql.trim() && jql !== queue.jql && <JqlDiff before={queue.jql} after={jql} />}
           {jql.length > maxJqlLength && <Notice tone="warning">Shorten the candidate to {maxJqlLength} characters.</Notice>}
           <div className="row wrap end">
-            {item && item.violations.length > 0 && <button onClick={() => start("Generating a candidate", async ({ signal }) => {
-              const next = await client.suggest(policy, queueId, item);
-              signal.throwIfAborted();
-              if (!next) throw new Error("No supported suggestion for this queue and case. Edit the candidate JQL manually.");
-              update(next);
-            })}><WandSparkles />Suggest JQL</button>}
+            {jql !== queue.jql && <button className="subtle" onClick={() => update(queue.jql)}>Reset filter</button>}
+            {jql.trim() && jql !== queue.jql && !actionable && <CopyButton key={jql} value={jql} label="draft JQL" text="Copy draft" />}
+            {item && item.violations.length > 0 && <button onClick={() => suggest(queueId, item)}><WandSparkles />Suggest JQL</button>}
+            {!synthetic && <button onClick={() => document.getElementById(scan ? "scan-summary" : "scan-settings")?.scrollIntoView()}>
+              {scan ? "View last scan" : "Preview live impact"}
+            </button>}
             <button className="primary" disabled={!jql.trim() || jql === queue.jql || jql.length > maxJqlLength} onClick={() => {
               setResult(undefined);
               start("Comparing queue membership", async options => {
                 const comparison = await client.compare(policy, queueId, jql, options);
                 options.signal.throwIfAborted();
                 setResult(comparison);
+                requestAnimationFrame(() => document.getElementById("comparison-summary")?.scrollIntoView({ block: "center" }));
               });
             }}><GitCompareArrows />Compare candidate</button>
           </div>
-          <p className="muted">A suggestion can add missing cases or remove an exclusive overlap from the selected queue. Review the JQL and check its impact.</p>
+          <p className="muted">{jql === queue.jql ? "Edit the candidate filter to compare it with the original."
+            : "Draft only. Comparing or copying a filter leaves your Jira queues unchanged."}</p>
         </>}
       </section>
-      {!synthetic && queue && <section className="panel stack">
+      {result && queue && <Changes result={result} domain={policy.domain} queueName={queue.name}>
+        <section className="stack">
+          <h2>Review & recheck · {queue.name} change only</h2>
+          {!actionable && <Notice tone="warning">Resolve the failures or incomplete checks before using this change.</Notice>}
+          {!synthetic && !actionable && result.jiraStatus === "NOT_CHECKED" && !result.parseErrors.length && <p>Scan visible issues below. Keep current membership to protect a request, or remember the proposed membership if the change is intentional. Include a request for each target condition, then compare again.</p>}
+          {actionable && <p>{queue.kind === "native" ? "Copy the JQL, edit this queue in Jira, then reload to compare the saved JQL and run the policy again."
+            : "Use this change in your QueueLab draft to run another check. The Jira queue configuration stays unchanged."}</p>}
+          <div className="row wrap">
+            {actionable && <CopyButton value={jql} label="JQL" text="Copy JQL" />}
+            <CopyButton text="Copy review summary" label="review summary" value={[
+              `## ${policy.domain.project.key} / ${policy.domain.issueType.name} · ${queue.name}`,
+              `Single filter · ${synthetic ? "Synthetic example" : "Jira project"} · ${actionable ? "Checks passed" : "Needs review"}`,
+              `Model · ${result.after.model.status} / Jira · ${result.jiraStatus}`,
+              `Failing cases · ${result.before.witnesses.length} → ${result.after.witnesses.length} / Outside scope · ${result.outsideScopeCount ?? result.outsideScope.length}`,
+              `Original · ${queue.jql}`, `Proposed · ${jql}`,
+              ...result.parseErrors, ...result.expectationFailures, ...result.after.model.unsupported, ...result.diagnostics,
+              result.resultFingerprint && `Result fingerprint · ${result.resultFingerprint}`,
+            ].filter(Boolean).join("\n\n")} />
+            {queue.kind === "native" ? <>
+              <button onClick={async () => {
+                setOpenError(false);
+                try {
+                  const { router } = await import("@forge/bridge");
+                  await router.open(`/jira/servicedesk/projects/${encodeURIComponent(policy.domain.project.key)}/queues`);
+                } catch { setOpenError(true); }
+              }}><ExternalLink />Open Jira queues</button>
+              <button className={actionable ? "primary" : ""} onClick={() => { setDraft({ policy, queueId, jql, settings }); recheck(queueId, jql); }}><RefreshCw />Reload & recheck</button>
+            </> : <button className="primary" disabled={!actionable} onClick={() => {
+              setResult(undefined);
+              stage(queueId, jql);
+            }}>Use in draft & check</button>}
+          </div>
+          {openError && <Notice tone="warning">Could not open Jira. Go to Queues in {policy.domain.project.key}.</Notice>}
+        </section>
+      </Changes>}
+      {!synthetic && queue && <section className="panel stack" id="scan-settings">
         <h2>Scan visible Jira issues</h2>
         <DraftButtons key={queueId} scope={[scope, policy.id, "scan", queueId].join(":")} source={policy}
           draft={{ jql, settings }} restore={data => {
             setDraft({ policy, queueId, ...data });
-            setResult(undefined); setScan(undefined); setCopied(false);
+            setOpenError(false);
           }} />
         <p>Preview all enabled changes together on {policy.domain.project.key} / {policy.domain.issueType.name}, including issues outside every queue. No IDs required.</p>
         <details><summary>Work types, scope and proposed business queues</summary>
@@ -412,55 +519,20 @@ export function Candidate({ policy, draft, setDraft, scope, synthetic, item, sta
               {[7, 30, 90].map(n => <option key={n} value={n}>Last {n} days</option>)}
             </select>
           </label>
-          <button disabled={!disabled.includes(queueId) && (!jql.trim() || jql.length > maxJqlLength)} onClick={() => {
+          <button className="primary" disabled={needsTeams || (!disabled.includes(queueId) && (!jql.trim() || jql.length > maxJqlLength))} onClick={() => {
             configure();
             start("Scanning visible Jira issues", async ({ signal }) => {
               const next = await client.scan(policy, queueId, disabled.includes(queueId) ? queue.jql : jql,
                 days ? Number(days) : undefined, active, options.business ? { ...options, business } : options);
               signal.throwIfAborted();
-              setDraft({ policy, queueId, jql, settings, preview: next });
-              setReview(undefined);
-              setScan(next);
+              setDraft({ policy, queueId, jql, settings, preview: next, result: combined ? undefined : result });
+              requestAnimationFrame(() => document.getElementById("scan-summary")?.scrollIntoView({ block: "center" }));
             });
           }}>Scan issues</button>
-          {!scan && draft?.preview && draft.policy === policy && !draft.preview.failedTypes && !!draft.preview.rows.length
-            && draft.preview.changes.every(c => policy.queues.some(q => q.id === c.queueId && q.kind === "native")) &&
-            <button onClick={() => start("Rechecking previous preview", async ({ signal }) => {
-              const report = draft.preview!;
-              const actual = await client.reviewScan(policy, report);
-              signal.throwIfAborted();
-              setScan(report);
-              setReview(actual);
-            })}>Verify previous scan in Jira</button>}
         </div>
       </section>}
-      {scan && <ImpactResults key={scan.runId} report={scan} policy={policy} start={start} remember={remember} initialReview={review} />}
-      {result && queue && <>
-        <Changes result={result} domain={policy.domain} queueName={queue.name} />
-        <section className="panel stack">
-          <h2>Review & recheck · {queue.name} change only</h2>
-          {!actionable && <Notice tone="warning">Resolve the failures or incomplete checks before using this change.</Notice>}
-          {!synthetic && !actionable && <p>In Policy, add regression issues for the affected cases and each target condition. Return to Compare and check again before saving.</p>}
-          <p>{queue.kind === "native" ? "Copy the JQL, edit this queue in Jira, then reload to compare the saved JQL and run the policy again."
-            : "Use this change in your QueueLab draft to run another check. The Jira queue configuration stays unchanged."}</p>
-          <div className="row wrap">
-            <button disabled={!actionable} onClick={() => start("Copying JQL", async () => {
-              await navigator.clipboard.writeText(jql);
-              setCopied(true);
-            })}><Copy />{copied ? "Copied JQL" : "Copy JQL"}</button>
-            {queue.kind === "native" ? <>
-              <button onClick={() => start("Opening Jira queues", async () => {
-                const { router } = await import("@forge/bridge");
-                await router.open(`/jira/servicedesk/projects/${encodeURIComponent(policy.domain.project.key)}/queues`);
-              })}><ExternalLink />Open Jira queues</button>
-              <button className="primary" onClick={() => { setResult(undefined); recheck(queueId, jql); }}><RefreshCw />Reload & recheck</button>
-            </> : <button className="primary" disabled={!actionable} onClick={() => {
-              setResult(undefined);
-              stage(queueId, jql);
-            }}>Use in draft & check</button>}
-          </div>
-        </section>
-      </>}
+      {scan && <ImpactResults key={scan.runId} report={scan} policy={policy} start={start} remember={remember} review={review}
+        setReview={review => setDraft({ policy, queueId, jql, settings, result, preview: scan, review })} />}
     </div>
   );
 }

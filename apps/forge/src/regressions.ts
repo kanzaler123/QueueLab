@@ -118,7 +118,8 @@ export async function observe(
     const which = policy.queues.findIndex(q => q.id === test.queueId);
     const row = candidate?.queueId === test.queueId ? matches[matches.length - 1] : matches[which];
     if (!row.errors.length && row.matchedIssues.includes(test.issueId) !== test.expected) {
-      history.expectationFailures.push(`Issue ${test.issueId} must ${test.expected ? "" : "not "}enter ${policy.queues[which].name}.`);
+      const issue = issues.find(i => i.id === test.issueId)!;
+      history.expectationFailures.push(`${issue.key} (ID ${issue.id}) must ${test.expected ? "enter" : "stay out of"} ${policy.queues[which].name}.`);
     }
   }
   if (candidate) {

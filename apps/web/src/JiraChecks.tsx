@@ -1,10 +1,10 @@
 import { useRef, useState } from "react";
-import { Download, FlaskConical, RefreshCw, Trash2 } from "lucide-react";
+import { Download, FlaskConical, RefreshCw, Search, Trash2 } from "lucide-react";
 import * as client from "../../../packages/client";
 import { fingerprint, type Fixture, type FixturePlan, type OracleReport, type Policy, type QueueLookup, type SlaCycle, type Truth, type Witness, type Workspace } from "../../../packages/contracts";
 import { engineVersion } from "../../../packages/contracts/run";
 import { OracleMatrix } from "./OracleMatrix";
-import { Badge, Dialog, Notice, count, download, labelName, priorityName, workflowName, type StartTask } from "./ui";
+import { Badge, CopyButton, Dialog, Notice, count, download, labelName, priorityName, workflowName, type StartTask } from "./ui";
 
 type Props = {
   policy: Policy;
@@ -32,6 +32,7 @@ function SlaReview({ start, policy }: { start: StartTask; policy: Policy }) {
   const [key, setKey] = useState("");
   const [baseline, setBaseline] = useState<QueueLookup>();
   const [latest, setLatest] = useState<QueueLookup>();
+  const [noCycles, setNoCycles] = useState<string>();
   const compare = (first: QueueLookup, next?: QueueLookup) => {
     const rows: { name: string; before?: SlaCycle; after?: SlaCycle; beforeState?: string; afterState?: string; result: string }[] = [];
     for (const metric of first.metrics ?? []) {
@@ -67,10 +68,14 @@ function SlaReview({ start, policy }: { start: StartTask; policy: Policy }) {
   };
   const read = (save: boolean) => {
     setLatest(undefined);
+    setNoCycles(undefined);
     start("Reading SLA cycles", async ({ signal }) => {
       const data = await client.lookup(key.trim(), true);
       signal.throwIfAborted();
-      if (!data.metrics?.length) throw new Error(["No visible SLA cycles for this request.", ...data.diagnostics].join(" · "));
+      if (!data.metrics?.length) {
+        setNoCycles([data.issue.key + " has no visible SLA cycles. Try a customer request with an SLA.", ...data.diagnostics].join(" · "));
+        return;
+      }
       if (!baseline) { setBaseline(data); return; }
       if (data.issue.id !== baseline.issue.id || data.issue.fields.issueTypeId !== baseline.issue.fields.issueTypeId) {
         throw new Error("The issue or work type changed. Capture a new baseline.");
@@ -87,11 +92,12 @@ function SlaReview({ start, policy }: { start: StartTask; policy: Policy }) {
   return <details><summary>Check SLA cycles before and after a change</summary>
     <p>Read again after a change to see new cycles alongside the original ones. Use the latest reading as your baseline to track them from now on.</p>
     <div className="row wrap">
-      <label>SLA request key<input value={key} onChange={e => { setKey(e.target.value); setBaseline(undefined); setLatest(undefined); }} /></label>
+      <label>SLA request key<input value={key} onChange={e => { setKey(e.target.value); setBaseline(undefined); setLatest(undefined); setNoCycles(undefined); }} /></label>
       <button disabled={!key.trim()} onClick={() => read(false)}>{baseline ? "Read cycles again" : "Capture SLA baseline"}</button>
       {latest && <button onClick={() => read(true)}>Recheck and export cycles</button>}
       {latest && <button onClick={() => { setBaseline(latest); setLatest(undefined); }}>Use latest as baseline</button>}
     </div>
+    {noCycles && <Notice tone="warning">{noCycles}</Notice>}
     {baseline && <>
       <p>{baseline.issue.key} · {baseline.observedAt} → {latest?.observedAt ?? "Awaiting recheck"} · Goal / elapsed / remaining minutes</p>
       {!rows.length ? <Notice tone="warning">No ongoing or completed cycles to compare.</Notice> :
@@ -108,47 +114,78 @@ function SlaReview({ start, policy }: { start: StartTask; policy: Policy }) {
   </details>;
 }
 
-export function IssueLookup({ issueKey, start, draft }: { issueKey?: string; start: StartTask; draft?: Props["draft"] }) {
+export function IssueLookup({ issueKey, start, draft, domain }: {
+  issueKey?: string; start: StartTask; draft?: Props["draft"]; domain: Policy["domain"];
+}) {
   const [key, setKey] = useState(issueKey ?? "");
   const [report, setReport] = useState<QueueLookup>();
+  const [search, setSearch] = useState("");
+  const [openError, setOpenError] = useState(false);
   const answer = (value: Truth) => value === "unknown" ? "Unknown" : value ? "Yes" : "No";
+  const find = () => start("Checking native queues", async ({ signal }) => {
+    const result = await client.lookup(issueKey ?? key.trim());
+    signal.throwIfAborted();
+    setSearch("");
+    setOpenError(false);
+    setReport(result);
+  });
+  const listed = report?.queues.filter(q => q.listed === true) ?? [];
+  const queues = report?.queues.filter(q => q.name.toLowerCase().includes(search.trim().toLowerCase())) ?? [];
+  const status = (id: string) => domain.statuses?.find(s => s.id === id)?.name ?? "#" + id;
   return <>
-    {!issueKey && <label>Jira issue key
-      <input placeholder="Enter a key or numeric ID" value={key} onChange={event => setKey(event.target.value)} />
-    </label>}
-    <button disabled={!key.trim()} onClick={() => start("Checking native queues", async ({ signal }) => {
-      const result = await client.lookup(key);
-      signal.throwIfAborted();
-      setReport(result);
-    })}>{issueKey ?? "Find issue"}</button>
-    {report && <Dialog title={`${report.issue.key} · ${report.issueType}`} close={() => setReport(undefined)}>
-      <p>Visible in {report.queues.filter(q => q.listed === true).length} of {report.queues.length} native queues
-        · {report.queues.filter(q => q.listed === "unknown").length} lists unverified</p>
-      <p>Labels · {labelName(report.issue.fields)}</p>
+    {issueKey ? <button onClick={find}>{issueKey}</button> : <form className="row wrap lookup" onSubmit={e => { e.preventDefault(); find(); }}>
+      <label className="grow">Jira issue key
+        <input placeholder={`${domain.project.key}-12 or numeric ID`} required value={key} onChange={event => setKey(event.target.value)} />
+      </label>
+      <button className="primary" disabled={!key.trim()}><Search />Find issue</button>
+    </form>}
+    {report && <Dialog wide title={`${report.issue.key} · ${report.issueType}`} close={() => setReport(undefined)}>
+      <div className="case-fields stack">
+        <strong>Confirmed in {listed.length} of {report.queues.length} native queues
+          {listed.length > 0 && " · " + listed.map(q => q.name).join(", ")}</strong>
+        <p>Priority · {priorityName(domain, report.issue.fields.priorityId)} · Labels · {labelName(report.issue.fields)}
+          {" · "}{report.queues.filter(q => q.listed === "unknown").length} lists unverified</p>
+      </div>
       {report.diagnostics.map(message => <Notice key={message} tone="warning">{message}</Notice>)}
       {report.lastChange && <p>Latest change to a modeled queue field · {report.lastChange.fields.join(", ")} · {report.lastChange.at}</p>}
       {!!report.history?.length && <details><summary>Observed history and field replay</summary>
         <p>Current rules with recorded changes and current project and work type. Missing historical values and original automation are unknown.</p>
         {report.history.map((h, i) => <div key={i} className="change-row">
           <strong>{h.at} · {h.fields.join(", ")}</strong>
-          {h.fromStatus && h.toStatus && <p>Status #{h.fromStatus} → #{h.toStatus}</p>}
-          {h.before && h.after && <code>{JSON.stringify(h.before)} → {JSON.stringify(h.after)}</code>}
+          {h.fromStatus && h.toStatus && <p>Status · {status(h.fromStatus)} → {status(h.toStatus)}</p>}
+          {h.before && h.after && <div className="field-grid">
+            {[h.before, h.after].map((fields, j) => <div key={j}>
+              <strong>{j ? "After" : "Before"}</strong>
+              <p>Priority · {priorityName(domain, fields.priorityId)}</p>
+              <p>Labels · {labelName(fields)}</p>
+              <p>{workflowName(domain, fields)}</p>
+            </div>)}
+          </div>}
           {h.replay?.map((q, j) => <p key={j}>{q.name} · {answer(q.before)} → {answer(q.after)}</p>)}
         </div>)}
       </details>}
       <p className="muted">Your account · {report.observedAt}. Expand a queue to inspect its rule and local explanation.</p>
-      {report.queues.map(q => <details className="change-row" key={q.id}>
+      {report.queues.length > 4 && <input type="search" aria-label="Filter queues" placeholder="Filter queues by name"
+        value={search} onChange={e => setSearch(e.target.value)} />}
+      {!queues.length && <p>{search ? "No queues match that name." : "No native queues are visible."}</p>}
+      {queues.map(q => <details className="change-row" key={q.id}>
         <summary>{q.name} · Listed {answer(q.listed)} · Jira JQL {answer(q.matched)}</summary>
         <code>{q.jql}</code>
         {q.errors.map((error, i) => <Notice key={i} tone="warning">{error}</Notice>)}
         <p>Local model · {answer(q.local.match)}</p>
         {q.local.reasons.map((reason, i) => <p key={i}>{reason}</p>)}
-        {draft && <button onClick={() => { setReport(undefined); draft(q.id, report.issue); }}>Draft a change for this issue</button>}
+        <div className="row wrap">
+          {draft && <button onClick={() => { setReport(undefined); draft(q.id, report.issue); }}>Draft a change for this issue</button>}
+          <CopyButton value={q.jql} label={q.name + " filter"} text="Copy filter" />
+        </div>
       </details>)}
       <button onClick={async () => {
-        const { router } = await import("@forge/bridge");
-        await router.open(`/browse/${encodeURIComponent(report.issue.key)}`);
+        try {
+          const { router } = await import("@forge/bridge");
+          await router.open(`/browse/${encodeURIComponent(report.issue.key)}`);
+        } catch { setOpenError(true); }
       }}>Open issue in Jira</button>
+      {openError && <Notice tone="warning">Could not open Jira. Search for {report.issue.key} in your project.</Notice>}
     </Dialog>}
   </>;
 }
@@ -168,8 +205,8 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
   const [recoveryId, setRecoveryId] = useState("");
   const active = workspace.fixtures.filter(item => item.status !== "DELETED");
   const runIds = [...new Set(active.map(item => item.runId))];
-  const issueIds = [...new Set(ids.trim().split(/[\s,]+/).filter(Boolean))];
-  const validIds = issueIds.length > 0 && issueIds.length <= 50 && issueIds.every(id => /^[1-9]\d*$/.test(id));
+  const refs = [...new Set(ids.trim().toUpperCase().split(/[\s,]+/).filter(Boolean))];
+  const validIds = refs.length > 0 && refs.length <= 50 && refs.every(id => /^(?:[A-Z][A-Z0-9_]*-)?[1-9]\d*$/.test(id));
 
   const mergeRecords = (records: Fixture[]) => {
     ledger.current = combineFixtures(ledger.current, records);
@@ -181,10 +218,10 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
     const requestedRuns = [...new Set([...runIds, ...extraRuns])];
     const fresh = await client.load(domain.issueType.id, requestedRuns);
     const items = mergeRecords([...fresh.fixtures, ...receipts]);
-    const deleted = new Set(items.filter(f => f.status === "DELETED" || f.status === "DELETING").map(f => f.issueId));
+    const deleted = new Set(items.filter(f => f.status === "DELETED" || f.status === "DELETING").flatMap(f => [f.issueId, f.key]));
     if (deleted.size) {
       setIds(previous => {
-        const list = previous.split(/[\s,]+/).filter(Boolean);
+        const list = previous.toUpperCase().split(/[\s,]+/).filter(Boolean);
         if (list.some(id => deleted.has(id))) {
           setReport(undefined);
           setCaseId("");
@@ -198,8 +235,12 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
   function runOracle(exportResult = false) {
     setReport(undefined);
     setCaseId("");
-    rechecked(issueIds, undefined, []);
+    rechecked(refs, undefined, []);
     start("Reading issues and matching JQL", async ({ signal }) => {
+      const issueIds = refs.some(ref => ref.includes("-"))
+        ? [...new Set(await client.resolveIssueKeys(refs, domain.issueType.id))] : refs;
+      signal.throwIfAborted();
+      if (issueIds !== refs) rechecked(issueIds, undefined, []);
       const result = await client.oracle(policy, issueIds);
       signal.throwIfAborted();
       setReport(result);
@@ -247,6 +288,7 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
           if (!primaryError) throw refreshError;
         }
       }
+      requestAnimationFrame(() => document.getElementById("verify-case")?.scrollIntoView({ block: "center" }));
     }, "batch");
   }
   function remove(items: Fixture[]) {
@@ -280,27 +322,37 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
     <section className="panel stack">
       <h2>Jira checks</h2>
       <Notice tone="info">Synthetic preview uses the local model. To verify a case against Jira, open QueueLab in a dedicated Jira Service Management test project.</Notice>
-      <p>In Jira, you can provide existing issue IDs or preview test issues before creating them. QueueLab reads back the fields and compares each model prediction with Jira's query result.</p>
+      <p>In Jira, look up a request by key, compare queue membership or review SLA changes. Creating test requests is optional.</p>
     </section>
   );
 
   return (
     <div className="stack">
-      <section className="panel stack">
+      <section className="panel stack lookup-panel">
         <h2>Find an issue in Jira queues</h2>
         <p>Check all native queues visible in {domain.project.key}, including queues outside this policy.</p>
-        <div className="row wrap"><IssueLookup start={start} draft={draft} /></div>
-          <SlaReview start={start} policy={policy} />
+        <IssueLookup start={start} draft={draft} domain={domain} />
+        <SlaReview start={start} policy={policy} />
       </section>
-      <section className="panel stack">
+      <section id="verify-case" className="panel stack">
         <div className="row between wrap">
           <h2>Compare against Jira</h2>
           <Badge>Read only</Badge>
         </div>
-        <label>Jira issue IDs
-          <textarea rows={2} value={ids} placeholder="Enter numeric IDs, separated by commas"
+        {selected && <div className="case-fields">
+          <div>
+            <strong>Selected model case</strong>
+            <p>{priorityName(domain, selected.fields.priorityId)} priority · Labels {labelName(selected.fields)}</p>
+            {workflowName(domain, selected.fields) && <p>{workflowName(domain, selected.fields)}</p>}
+          </div>
+          {selected.fixtureId && <button onClick={() => { setIds(selected.fixtureId!); setReport(undefined); }}>Use linked issue {selected.fixtureId}</button>}
+        </div>}
+        <label>Jira issue IDs or keys
+          <textarea rows={2} value={ids} placeholder={`${domain.project.key}-12, ${domain.project.key}-19, 10421`}
             onChange={event => { setIds(event.target.value); setReport(undefined); }} />
         </label>
+        {!!refs.length && !validIds && <p role="alert" className="uncertain">{refs.length > 50
+          ? "Choose up to 50 issues." : "Separate Jira keys or numeric IDs with spaces, commas or new lines."}</p>}
         <div className="row between wrap">
           <p className="muted">Up to 50 visible issues in {domain.project.key} · {domain.issueType.name}</p>
           <button className="primary" disabled={!validIds} onClick={() => runOracle()}>
@@ -312,13 +364,13 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
         ? `${caseId} confirms this model case. Open Workbench to review it.`
         : "The selected model case was not confirmed by these issues."}</Notice>}
       {report && <OracleMatrix report={report} domain={domain} exportReport={() => runOracle(true)} />}
-      <section className="panel stack">
-        <h2>Test issue setup</h2>
+      <section className="panel stack test-setup">
+        <div className="row between wrap"><h2>Test issue setup</h2><Badge tone="warning">Optional · Creates Jira issues</Badge></div>
         <p>Use a dedicated test project. QueueLab creates Jira issues directly. Review the count, priority and labels before creating anything.</p>
-        {!workspace.canCreate && <Notice tone="warning">Test issue creation is unavailable for your account. You can still check visible issue IDs above.</Notice>}
+        {!workspace.canCreate && <Notice tone="warning">Test issue creation is unavailable for your account. You can still check visible issues above.</Notice>}
         {selected && <div className="row between wrap case-fields">
           <div>
-            <strong>Selected model case</strong>
+            <strong>Preview a test issue for this case</strong>
             <p>{priorityName(domain, selected.fields.priorityId)} priority · Labels {labelName(selected.fields)}</p>
           </div>
           {workflowName(domain, selected.fields) || !selected.violations.length || !selected.fields.priorityId || !selected.fields.labels
@@ -389,7 +441,7 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
               <button disabled={!visible.length} onClick={() => {
                 setIds(visible.map(item => item.issueId).join(", "));
                 setReport(undefined);
-                window.scrollTo(0, 0);
+                document.getElementById("verify-case")?.scrollIntoView({ block: "center" });
               }}>Use {count(visible.length, "ID")} for this type</button>
               <button disabled={!created.length} onClick={() => setCleanup(created)}><Trash2 />Review cleanup</button>
             </div>

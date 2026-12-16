@@ -132,12 +132,25 @@ export const handler = makeResolver<Methods>({
     return bounded(await lookup(session(context), key, flow, selectIds));
   },
 
+  async resolveIssueKeys({ context, payload: { keys, issueTypeId } }) {
+    const { jira, projectId } = session(context);
+    requireInput(typeof issueTypeId === "string" && /^[1-9]\d*$/.test(issueTypeId) &&
+      Array.isArray(keys) && keys.length > 0 && keys.length <= 100 &&
+      keys.every(key => typeof key === "string" && /^[A-Z][A-Z0-9_]*-[1-9]\d*$/.test(key)), "Enter valid Jira issue keys.");
+    const issues = await jira.issues(projectId, keys);
+    requireInput(issues.every(issue => issue.fields.issueTypeId === issueTypeId),
+      "Choose issues of the selected work type or change the work type in Policy.");
+    return issues.map(issue => issue.id);
+  },
+
   async migrationInputs({ context, payload: { policy, key, requestTypes, windowDays } }) {
     const { jira, projectId, fresh } = await scanAccess(context, policy);
     const { serviceDeskId, domain, queues } = policy;
     const types = requestTypes ? await jira.requestTypes(serviceDeskId) : [];
     const batch = windowDays !== undefined;
     requireInput(key === undefined || (!batch && typeof key === "string" && key.trim()), "Enter a Jira issue key or select a window.");
+    if (key && requestTypes) requireInput(types.some(t => t.issueTypeId === domain.issueType.id),
+      `No request types are visible for ${domain.issueType.name}. Try Field options for this issue or select a different work type in Policy.`);
     const read = async () => batch ? jira.search(projectId, domain.issueType.id, windowDays || undefined, domain.selects)
       : key ? [await jira.issue(projectId, key.trim().toUpperCase(), domain.selects)] : [];
     const issues = await read();
@@ -159,6 +172,9 @@ export const handler = makeResolver<Methods>({
           const id = await jira.requestTypeId(serviceDeskId, issue.id);
           if (types.some(t => t.id === id && t.issueTypeId === domain.issueType.id)) return id;
         } catch (error) {
+          if (!batch && error instanceof JiraError && error.code === "DENIED") {
+            throw new Error(`No accessible request type for ${issue.key}. Try a customer request, or clear the issue key to preview with examples.`);
+          }
           if (!batch || !(error instanceof JiraError) || error.code === "RATE_LIMITED") throw error;
         }
         requireInput(batch, "This request type is unavailable in the selected context.");

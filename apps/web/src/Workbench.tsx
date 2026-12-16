@@ -9,7 +9,8 @@ import { Badge, CopyButton, JiraBadge, Notice, labelName, priorityName, workflow
 type Props = {
   policy: Policy;
   run: CheckRun;
-  initialCase?: Witness;
+  caseItem?: Witness;
+  select: (item: Witness) => void;
   synthetic: boolean;
   compare: (item: Witness) => void;
   verify: (item: Witness) => void;
@@ -43,19 +44,21 @@ function Summary({ run, synthetic, noIssues }: Pick<Props, "run" | "synthetic"> 
     : !failing && history.expectationFailures.length ? "Regression expectations failed"
     : !failing ? partial ? "Regression check incomplete" : "Model checks passed"
     : `${failing} ${failing === 1 ? "case" : "cases"} ${onlyCoverage
-      ? failing === 1 ? "misses all business queues" : "miss all business queues"
+      ? failing === 1 ? "reaches no team" : "reach no team"
       : failing === 1 ? "violates the policy" : "violate the policy"}`;
   const sampleState = history.expectationFailures.length ? "Failed" : partial ? "Incomplete"
     : history.observedIssueCount ? "Passed" : "No samples";
 
   return (
-    <section className="panel overview">
+    <section className={`panel overview ${failed ? "danger" : !complete || partial ? "warning" : "success"}`} aria-label="Coverage summary">
       <div className="row">
         <span className={`status-icon ${failed ? "danger" : !complete || partial ? "warning" : "success"}`}><TitleIcon size={23} /></span>
         <div>
           <h2>{title}</h2>
           <p className="muted">{complete ? `${states.length - failing} of ${states.length} in-scope cases passed the model check.`
             : `${model.exploredStates} states checked so far. ${failing} known failures.`}</p>
+          {complete && states.length > 0 && <meter className="coverage-meter" aria-label="Passing model cases"
+            min={0} max={states.length} value={states.length - failing} />}
         </div>
       </div>
       {!noIssues && <div className="summary-detail">
@@ -108,7 +111,8 @@ function Matrix({ run, domain, selected, select }: {
     const list: MatrixRow[] = [];
     for (const [key, cells] of groups.entries()) {
       const sample = [...cells.values()][0];
-      const text = `${labelName(sample.fields)} ${workflowName(domain, sample.fields)} ${[...cells.values()].flatMap(c => c.violations.map(v => v.kind)).join(" ")}`.toLowerCase();
+      const text = `${labelName(sample.fields)} ${workflowName(domain, sample.fields)} ${[...cells.values()].flatMap(c =>
+        c.violations.flatMap(v => [v.kind, verdict(c, true).label])).join(" ")}`.toLowerCase();
       list.push({ key, cells, searchText: text });
     }
     return { allRows: list, columns: [...cols] };
@@ -126,7 +130,7 @@ function Matrix({ run, domain, selected, select }: {
   return (
     <section className="panel stack matrix-panel">
       <div className="row between wrap">
-        <h2 className="row"><Grid2x2 />Boundary cases</h2>
+        <h2 className="row"><Grid2x2 />Check by label and priority</h2>
         <div className="row wrap">
           {allRows.length > 8 && (
             <input
@@ -165,7 +169,7 @@ function Matrix({ run, domain, selected, select }: {
                   {workflow && <div>{workflow}</div>}
                   <div className="labels">
                     {fields.labels?.map(label => <span className="label-tag" key={label}>{label}</span>)}
-                    {fields.otherLabel && <span className="label-tag other">OTHER</span>}
+                    {fields.otherLabel && <span className="label-tag other">Unlisted</span>}
                     {!fields.labels?.length && !fields.otherLabel && <span className="muted">{labelName(fields)}</span>}
                   </div>
                 </th>
@@ -174,7 +178,12 @@ function Matrix({ run, domain, selected, select }: {
                   if (!item) return <td key={String(id)}><Minus size={14} aria-label="Not displayed" /></td>;
                   const { tone, icon: Icon, label } = verdict(item, complete);
                   return <td key={String(id)}>
-                    <button className={`cell ${tone}`} aria-pressed={selected === item} onClick={() => select(item)}
+                    <button className={`cell ${tone}`} aria-pressed={selected === item} onClick={() => {
+                      select(item);
+                      if (window.matchMedia("(max-width: 850px)").matches) {
+                        requestAnimationFrame(() => document.getElementById("case-details")?.scrollIntoView({ block: "nearest" }));
+                      }
+                    }}
                       aria-label={`${priorityName(domain, id)} priority, ${labelName(fields)} labels, ${workflow ? workflow + ", " : ""}${label}`}>
                       <Icon size={16} />{label}
                     </button>
@@ -200,14 +209,14 @@ function Matrix({ run, domain, selected, select }: {
         <button className="icon" aria-label="Next rows" disabled={safePage + 1 >= totalPages}
           onClick={() => setPage(safePage + 1)}><ChevronRight /></button>
       </div>}
-      <p className="muted matrix-note">Each cell is a generated case. <strong>OTHER</strong> represents one or more labels outside the rules.</p>
+      <p className="muted matrix-note">Select a case to see which queues match and why. <strong>Unlisted</strong> means one or more labels your rules never mention.</p>
     </section>
   );
 }
 
 function CaseDetail({ selected, policy, synthetic, compare, verify, remember }: Omit<Props, "run"> & { selected: Witness }) {
   return (
-    <section className="panel stack case-detail">
+    <section id="case-details" className="panel stack case-detail">
       <div className="row between wrap">
         <h2>Case details</h2>
         {selected.jiraStatus === "NOT_CHECKED" ? <Badge>Model only</Badge> : <JiraBadge status={selected.jiraStatus} />}
@@ -224,6 +233,11 @@ function CaseDetail({ selected, policy, synthetic, compare, verify, remember }: 
           {selected.violations.filter(v => !selected.fallbackOnly || v.kind !== "coverage")
             .map((v, i) => <p key={i}>{v.message}</p>)}
         </Notice>}
+      <div className="row wrap actions">
+        <button className="primary" onClick={() => compare(selected)}><GitCompareArrows />Compare change</button>
+        {!synthetic && <button onClick={() => verify(selected)}><FlaskConical />Verify in Jira</button>}
+        <button className="subtle" onClick={() => remember(selected)}><BookmarkPlus />Add expectation</button>
+      </div>
       <div>
         <h3>Queue membership</h3>
         {policy.queues.map(queue => {
@@ -247,11 +261,6 @@ function CaseDetail({ selected, policy, synthetic, compare, verify, remember }: 
           </details>;
         })}
       </div>
-      <div className="row wrap actions">
-        <button className="primary" onClick={() => compare(selected)}><GitCompareArrows />Compare change</button>
-        {!synthetic && <button onClick={() => verify(selected)}><FlaskConical />Verify in Jira</button>}
-        <button className="subtle" onClick={() => remember(selected)}><BookmarkPlus />Add expectation</button>
-      </div>
     </section>
   );
 }
@@ -264,7 +273,7 @@ export function Workbench(props: Props) {
   const diagnostics = props.synthetic ? [] : run.diagnostics.filter(message =>
     !noIssues || message !== "No real regression issues selected. Membership has not been verified.");
   const warnings = [...model.unsupported, ...diagnostics];
-  const [selected, select] = useState(() => props.initialCase ?? states.find(item => item.fixtureId) ?? states.find(item => item.violations.length) ?? states[0]);
+  const selected = props.caseItem ?? states.find(item => item.fixtureId) ?? states.find(item => item.violations.length) ?? states[0];
   return (
     <div className="stack">
       <Summary {...props} noIssues={noIssues} />
@@ -276,7 +285,7 @@ export function Workbench(props: Props) {
       </Notice>}
       {history.expectationFailures.map((message, index) => <Notice key={index} tone="danger">{message}</Notice>)}
       {selected ? <div className="workbench">
-        <Matrix run={run} domain={policy.domain} selected={selected} select={select} />
+        <Matrix run={run} domain={policy.domain} selected={selected} select={props.select} />
         <CaseDetail {...props} selected={selected} />
       </div> : <Notice tone="warning">No model cases are available. Review the scope, field values and supported conditions.</Notice>}
       <details className="panel evidence">
@@ -285,7 +294,7 @@ export function Workbench(props: Props) {
           <dt>Policy ID</dt><dd className="row wrap"><span>{policy.id}</span><CopyButton value={policy.id} label="policy ID" /></dd>
           <dt>Policy fingerprint</dt><dd className="row wrap"><span>{run.policyFingerprint}</span><CopyButton value={run.policyFingerprint} label="policy fingerprint" /></dd>
           <dt>Scope</dt><dd><code>{policy.scope}</code></dd>
-          <dt>Model</dt><dd>{model.status} · {model.exploredStates} of {model.totalStates} {model.compressed ? `quotient classes (${model.concreteStates} concrete combinations)` : "states"} explored · Engine {run.engineVersion}</dd>
+          <dt>Model</dt><dd>{model.status} · {model.exploredStates} of {model.totalStates} {model.compressed ? `groups covering ${model.concreteStates} combinations` : "states"} explored · Engine {run.engineVersion}</dd>
           <dt>Assumptions</dt><dd>{model.assumptions.join(" ") || "None recorded"}</dd>
           {run.diagnostics.length > 0 && <><dt>Diagnostics</dt><dd>{run.diagnostics.join(" ")}</dd></>}
           <dt>Visible history</dt><dd>{history.status} · {history.observedIssueCount} issues</dd>

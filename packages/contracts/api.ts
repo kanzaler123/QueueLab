@@ -14,6 +14,7 @@ export type Methods = {
     options?: ImpactScan["options"] }) => ReportResponse<ImpactScan>;
   reviewScan: (input: { policy: Policy; scan: ImpactScan }) => ReportResponse<NativeReview>;
   lookup: (input: { key: string; flow?: boolean; selectIds?: string[] }) => ReportResponse<QueueLookup>;
+  resolveIssueKeys: (input: { keys: string[]; issueTypeId: string }) => string[];
   migrationInputs: (input: { policy: Policy; key?: string; requestTypes: boolean; windowDays?: number }) => ReportResponse<MigrationInputs>;
   oracle: (input: { policy: Policy; issueIds: string[] }) => ReportResponse<OracleReport>;
   previewFixtures: (input: { policy: Policy; fields?: Fields; swap?: boolean }) => FixturePlan;
