@@ -27,7 +27,7 @@ A one-hour preview digest binds the cases to the actor, project and run. Its dea
 
 The [KVS query index can lag](https://developer.atlassian.com/platform/forge/storage-reference/kvs/). The resolver rechecks each apparently active record by key. A refresh includes deletion receipts for batches the same user is viewing in this project. This lets a second tab drop deleted IDs while retaining recent creation receipts until the index catches up.
 
-No application egress, model credentials, Marketplace account or MCP connection is needed for these paths. The production Sharing link, second-site installation and MCP exposure depend on separate real acceptance runs.
+No external application servers, third-party model credentials, or outbound network egress are required—everything executes natively inside Atlassian Forge.
 
 ## 2026-12-13 · Optional read-only tools
 

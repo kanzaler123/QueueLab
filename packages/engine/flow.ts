@@ -242,9 +242,7 @@ function replayInternal(
       else if (fields.priorityId !== value) { fields.priorityId = value; changed = true; }
     } else if (action === "Labels") {
       const next = value.split(",").map(v => v.trim()).filter(Boolean);
-      const before = new Set(fields.labels!.map(label => label.toLowerCase()));
-      const after = new Set(next.map(label => label.toLowerCase()));
-      changed = before.size !== after.size || [...after].some(label => !before.has(label));
+      changed = !sameLabels(fields.labels!, next);
       if (changed) fields.labels = next;
     } else {
       const id = action.slice(12);
@@ -339,11 +337,12 @@ function replayInternal(
   const allowed = gap && !input.ship && f.allowWaiting && wasWaiting;
   const problems: string[] = [];
   if (error) problems.push(error);
-  if (f.requireShipping && input.ship && !input.resolved && !input.other && waiting.onboarding === false) problems.push("Shipment missing");
+  if (f.requireShipping && input.ship && !input.resolved && !input.other &&
+    (waiting.onboarding === false || final.onboarding === false)) problems.push("Shipment missing");
   const check = f.checkOnboarding ?? domain === demoDomain;
-  if (check && input.high && waiting.urgent === false) problems.push("Urgent request missing");
-  if (check && (input.other || input.resolved) && waiting.onboarding === true) problems.push("Outside onboarding scope");
-  if (check && input.resolved && waiting.urgent === true) problems.push("Resolved request returned");
+  if (check && input.high && (waiting.urgent === false || final.urgent === false)) problems.push("Urgent request missing");
+  if (check && (input.other || input.resolved) && (waiting.onboarding === true || final.onboarding === true)) problems.push("Outside onboarding scope");
+  if (check && input.resolved && (waiting.urgent === true || final.urgent === true)) problems.push("Resolved request returned");
   if (check && !input.existing && !input.resolved && !input.other && !input.labels) {
     if (!waiting.error && waiting.cycle !== "Paused") problems.push("Timer not paused");
     if (!input.ship && waiting.onboarding === true && wasWaiting) problems.push("Extra waiting request");
@@ -368,6 +367,13 @@ function sameStringArray(a: string[], b: string[]): boolean {
   return true;
 }
 
+function sameLabels(a: string[], b: string[]): boolean {
+  if (a === b) return true;
+  const before = new Set(a.map(label => label.toLowerCase()));
+  const after = new Set(b.map(label => label.toLowerCase()));
+  return before.size === after.size && [...after].every(label => before.has(label));
+}
+
 function sameSelectIds(a?: Fields["selectIds"], b?: Fields["selectIds"]): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -375,27 +381,23 @@ function sameSelectIds(a?: Fields["selectIds"], b?: Fields["selectIds"]): boolea
   if (ka.length !== kb.length) return false;
   for (let i = 0; i < ka.length; i++) {
     const k = ka[i];
-    if (k !== kb[i] || a[k] !== b[k]) return false;
+    if (a[k] !== b[k]) return false;
   }
   return true;
 }
 
 function sameStep(a: Step, b: Step): boolean {
   if (a === b) return true;
-  if (a.event !== b.event || a.detail !== b.detail || a.at !== b.at || a.state !== b.state
+  if (a.at !== b.at || a.state !== b.state
     || a.cycle !== b.cycle || a.priority !== b.priority || a.onboarding !== b.onboarding
     || a.urgent !== b.urgent || a.overview !== b.overview || a.error !== b.error) return false;
   const ca = a.clock, cb = b.clock;
   if (ca !== cb) {
     if (!ca || !cb || ca.remaining !== cb.remaining || ca.working !== cb.working || ca.due !== cb.due) return false;
   }
-  if (!sameStringArray(a.labels, b.labels)) return false;
+  if (!sameLabels(a.labels, b.labels)) return false;
   if (!sameStringArray(a.reasons, b.reasons)) return false;
   if (!sameSelectIds(a.selectIds, b.selectIds)) return false;
-  if (a.conditions.length !== b.conditions.length) return false;
-  for (let i = 0; i < a.conditions.length; i++) {
-    if (a.conditions[i].jql !== b.conditions[i].jql || a.conditions[i].match !== b.conditions[i].match) return false;
-  }
   return true;
 }
 

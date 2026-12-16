@@ -1,107 +1,165 @@
-# QueueLab installation and test guide
+# QueueLab Judge & Evaluation Guide
+
+Welcome! You can evaluate QueueLab's core value in **under 2 minutes** with zero configuration—either directly inside Jira Service Management Cloud or offline on your local machine.
+
+- [2-Minute Judge Fast-Track (One Click in Jira)](#start-here--one-click-after-installation)
+- [Explore Cross-Configuration Impact (Simulate & Migrations)](#explore-cross-configuration-impact--simulate--migrations)
+- [Try Locally Without a Jira Site (60 Seconds)](#try-the-model-locally)
+- [Read-Only Exploration in Any JSM Project](#read-only-jira-checks)
+- [Live Controlled Jira Verification (Optional)](#optional-controlled-checks-in-an-authorized-test-project)
+- [Optional Rovo MCP Verification](#optional-mcp-check)
+- [Developer CLI Installation](#developer-installation-on-a-dedicated-site)
+- [Cleanup & Uninstall](#recover-and-clean-up)
+
+---
 
 ## Start here · One click after installation
 
-1. As a site administrator, open the private installation link supplied with the entry. Select your Jira Service Management Cloud test site and Jira, review the permissions and install.
-2. As a licensed agent with Browse Projects, open a service project, even an empty one. In **Queues**, load **All open** or another native queue, then choose **QueueLab** below the queues or under **Apps**.
-3. On **Workbench**, choose **Run billing example**. The example uses simulated requests. You can skip policy setup, issue creation, CLI and MCP. **Back to workbench** returns to your own project without changing your draft.
+1. As a site administrator, open the private Forge Sharing installation link supplied with the Codegeist submission. Select your Jira Service Management Cloud test site, review the requested Forge scopes, and install.
+2. As a licensed JSM agent with **Browse Projects**, open any service project—even a brand-new empty one. In **Queues**, open **All open** (or any native queue), then select **QueueLab** in the sidebar or under **Apps**.
+   - *Tip: First-time Forge initialization in Jira Cloud can take up to a minute. If loading bars linger on initial open, click any native queue and select **QueueLab** again.*
+3. On **Workbench**, click **Run billing example**. This zero-setup onboarding walkthrough runs immediately with zero issue creation and zero changes to your project or drafts. Click **Back to workbench** anytime to switch directly into your live JSM project queues, policies, and Jira checks.
 
-**Billing still shows two requests. Which one lost its team?** Read the row tagged only `billing`. It moves from Billing to **Fallback only**. The other departing request stays in Urgent. Two different requests enter Billing.
+### What to look for: "Same count, different requests"
 
-| Choose a Billing rule | What to look for |
+Start on **Switch to payments**. Notice **Billing · 2 → 2 requests** (`2 left · 2 entered`): the queue count looks identical, yet **Charged twice** has vanished from every working team queue and appears only in **All requests**. **Account blocked** stays in Urgent while two other requests enter Billing.
+
+Now click **Try next fix** four times (or click any rule row directly; use **Previous** and **Start over** to compare):
+
+| Billing rule | What QueueLab proves |
 | --- | --- |
-| **Accept both labels** | The new gap closes. The unlabeled request still has no team and two requests reach both teams. |
-| **Include empty labels** | All five samples pass. A request tagged only `refund` still misses both teams at all five priorities. |
-| **All non-urgent** | All 40 model cases pass, but eight cases outside scope change. |
-| **Limit to five priorities** | Five samples and 40 model cases pass. Zero changes outside scope. Open **Inspect Billing JQL** to see the priority guard. |
+| **Accept both labels** | **Charged twice** returns to Billing—but two urgent requests now overlap across both teams, and **Receipt missing** (no label) still has no team. |
+| **Include empty labels** | All **5/5** sample requests pass—yet the exhaustive model still catches a hidden gap for any request tagged only `refund` across all five priorities. |
+| **All non-urgent** | All **40/40** in-scope model cases pass, but QueueLab flags **8** unintended changes outside the selected priority scope. |
+| **Limit to five priorities** | All **5/5** samples and **40/40** model cases pass with **0** changes outside scope. Expand **Inspect Billing JQL** to see the generated priority guard. |
 
-The model groups unreferenced labels together. The last two comparisons group `payments` with other labels, reducing the combinations from 80 to 40. See the [separate Jira test](VALIDATION.md#live-queue-checks) for the five temporary issues. The rest of this guide is optional.
+Expand **Why do the totals change?** to see how QueueLab's bounded model adapts its label domain across rules. To inspect the matching live Jira Cloud verification results, see [Validation & Benchmarks](VALIDATION.md#live-billing-verification).
 
-## Installation details and recovery
+---
 
-- The [Forge Sharing](https://developer.atlassian.com/platform/forge/distribute-your-apps/#start-sharing-your-app) installation requests read access to service desks and Jira work, write access for confirmed test issue operations, and app storage. Administer Projects is required for shared policy saves. Create Issues enables priority metadata. Managed test batches also require Delete Issues for cleanup. Review notifications and automation before creating test issues.
-- Allow about a minute on first open. If loading bars persist, return to a native queue and reselect QueueLab. If a connection message appears, use its retry or reload button. Check the project name, type and priorities before testing project rules.
-- If uninstalling, [clean up](#recover-and-clean-up) first. A site administrator can remove QueueLab in **Atlassian Administration → Apps → Sites → the test site → Connected apps** and verify it is gone.
+## Explore cross-configuration impact · Simulate & Migrations
 
-## Optional simulation · A missing laptop request
+### 1. Simulate · The missing early-shipment laptop
 
-An employee needs a laptop shipped before their first day. The equipment team watches Onboarding and Urgent. A request that only appears in All open can go unnoticed.
+An employee needs a laptop shipped before their start date. The equipment team monitors **Onboarding** (which filters on a running SLA) and **Urgent**.
 
-1. In the QueueLab navigation, choose **Simulate**. Keep **Built-in example**, **C1 · Ship early** and **Original**. These events are modeled. The project name at the top identifies the host project.
-2. Read **Coverage before start**. Baseline, A only and B only show **Covered**. **A + B** shows **Gap**. Under **What changed?**, expand **Wait for start**. Automation moves the request into waiting. The SLA pauses there, so the running filter fails. The priority is too low for Urgent.
-3. Under **Compare repairs**, choose **Narrow exception**. Scroll back to **A + B**. The SLA stays **Paused** and the request is **Covered**. Try **C2** to check that an ordinary waiting request can still stay out. Compare **Drop SLA filter** and **Skip automation** to see the trade-offs.
-4. Return to **C1 · Ship early**, **A + B**, **Narrow exception**. Under **What changed?**, recovery shows 105 working minutes left and a Monday deadline of 11:15. The Singapore example used 15 minutes on Friday, then paused until Monday at 09:30.
+1. Open **Simulate** in the QueueLab navigation. Keep **Built-in example**, **C1 · Ship early**, and **Original**.
+2. Inspect **Coverage before start**: **Baseline**, **A only**, and **B only** all show **Covered**—only **A + B** together drops into **Gap**. Expand **Wait for start** under **What changed?** to trace the exact chain: Automation moves the request to Waiting, the SLA pauses there, `running()` turns false, and priority is below Urgent.
+3. Under **Compare repairs**, select **Narrow exception** and scroll back to **A + B**: the SLA remains **Paused** while the request is **Covered**. Switch to **C2** to verify ordinary waiting requests stay out of the queue, and compare **Drop SLA filter** and **Skip automation** to see each trade-off.
+4. Return to **C1 · Ship early**, **A + B**, **Narrow exception**. Under **What changed?**, inspect the business-hours calendar math (`Asia/Singapore`): 15 working minutes elapsed on Friday, paused over the weekend, resuming Monday at `09:30` with **105 working minutes** remaining and a **Monday 11:15** deadline.
 
-## Try to break the repair
+### 2. Stress-test the repair & detect regressions
 
-1. With **C1 · Ship early**, **A + B** and **Narrow exception**, choose **Capture comparison baseline**. In **Scenario settings → SLA conditions and business hours**, change **Target minutes** from 120 to 10. Scroll back to **Configuration impact**. C1 shows **SLA changed** and goes from 105 minutes left to 5 minutes overdue, even though coverage holds.
-2. Set **Calendar time zone** to **Missing calendar**. C1 shows **Unknown**. Restore **Asia/Singapore** and **120**. Expect **Unchanged**. The switches in **Configuration impact** affect only that comparison.
-3. In a fresh browser profile, choose **Remember outcome** under **Regression and handoff**. Reopen **Simulate** and choose **Restore draft**. Under **Queue JQL and repair drafts**, set the narrow exception to `labels = never`. Expect **Regression detected**. Restore the draft, then remove transition 2 under **Workflow and recovery**. Check the missing return path and **Inconclusive**. Restore again. These drafts and expectations are local to the browser.
-4. In **Migrations**, turn on **Use example data**. Change **Copy in group after change** from Yes to No and inspect the future copy, the explicit list and the work type filter. In **Field options**, disable the option and change its name. Check the stored selection, the omitted field and the future selection separately.
+1. With **C1 · Ship early**, **A + B**, and **Narrow exception** selected, click **Capture comparison baseline**. Under **Scenario settings → SLA conditions and business hours**, change **Target minutes** from `120` to `10`. Scroll to **Configuration impact**: C1 immediately surfaces **SLA changed**, flipping from `105 minutes left` to `5 minutes overdue` even while queue coverage holds.
+2. Change **Calendar time zone** to **Missing calendar**: QueueLab fails closed and reports **Unknown** instead of guessing a deadline. Restore **Asia/Singapore** and `120` to confirm **Unchanged**.
+3. Under **Regression and handoff**, click **Remember outcome**, reopen **Simulate**, and click **Restore draft**. Under **Queue JQL and repair drafts**, change the narrow exception to `labels = never` → **Regression detected**. Restore the draft, then remove transition 2 under **Workflow and recovery** → QueueLab catches the broken return path and reports **Inconclusive**.
 
-## Read-only Jira checks
+### 3. Migrations · Request types and single-select options
 
-- In **Jira checks**, enter a visible issue key and choose **Find issue**. Compare listed membership with Jira JQL. Expand the queue for its rule and **Draft a change for this issue**. Historical status replay uses current rules. The original automation and historical configuration can remain unknown.
-- In **Compare**, select a queue and enter candidate JQL. **Compare candidate** tests only that change against the current policy. Use **Additional changes for this scan** and **Scan issues** to preview all enabled filters together on visible issues. Editing scan settings clears the earlier result. A combined scan provides no combined model or regression verdict. Counts can overlap. An empty window gives no coverage verdict.
-- In **Migrations**, switch off example data and **Load Jira inputs**. An optional issue key supplies a current sample. Confirm group membership with the administrator. A portal group alone cannot establish it. Check stored option IDs in the selected work type.
-- In **Simulate**, choose **Read project types** and select a request type. Confirm priorities, statuses, transition permissions, prerequisites, automation, SLA, calendar, queue filters and business requirements. Only use sanitized rule exports. Supported imports start disabled. Inspect skipped components before relying on a prediction.
+1. Open **Migrations** and enable **Use example data**.
+2. Toggle **Copy in group after change** from **Yes** to **No** to compare how a duplicated request type behaves across direct filters, `requestTypesInGroup()`, and underlying work-type filters.
+3. Under **Field options**, disable an option and rename it: QueueLab separates **stored historical option IDs**, **omitted fields**, and **future default selections** so admins see exact historical vs. creation impact before editing Jira.
 
-## Optional controlled checks in an authorized test project
-
-Record the original settings and consider notifications before writing anything. Use fresh requests with identical inputs and distinct IDs for each creation branch. Select the corresponding case and observation stage in **Simulate**, enter the issue key, then choose **Read Jira evidence** and map both native queues. Check status, SLA, `running()` and membership before and after recovery. **Recheck and export evidence** reads current values again. Align the observation time with the model when comparing remaining minutes.
-
-For the billing check, use an empty dedicated test project. Start with **Policy → Use guided drafts** in a fresh tab. Keep the project and issue type from **In-scope requests** and append `AND resolution IS EMPTY`. Copy that full scope into the All requests fallback draft and use it as the prefix for both business drafts. Name them Billing and Urgent and append `AND labels = billing` and `AND labels = urgent` respectively. Keep the exclusive group and remove the two VIP expectations from the working draft. Leave the shared policy untouched.
-
-Use **Preview five billing cases** in **Jira checks**. Create the batch only with authorization. In **Compare**, choose Billing and replace only `billing` with `payments` in the candidate. Choose **Scan issues** without supplying IDs. These directly created issues exercise filters. They may have no portal request type or visible SLA.
-
-| Labels | Expected result |
-| --- | --- |
-| billing | New gap |
-| billing, urgent | Still covered by Urgent |
-| payments | Restored |
-| payments, urgent | Overlap |
-| Empty | Existing gap |
-
-Billing keeps two members but exchanges both. Retry with `labels IN (billing, payments)`. Expect zero new gaps, one existing gap and two overlaps in this batch. Keep the same prefix and try `AND (labels IS EMPTY OR (labels IN (billing, payments) AND labels NOT IN (urgent)))`. The five issues now have one business queue each. Choose **Compare candidate** and inspect **All candidate failures**. An unrelated label still has no business queue. The sample cannot prove full coverage.
-
-To reproduce the final draft, give Urgent all urgent issues and Billing the rest within the configured priorities. Keep the same scope prefix and append the following condition. Replace both lists with the priority IDs in your project.
-
-```jql
-AND ((priority IN (1, 2, 3, 4, 5) AND (labels IS EMPTY OR labels NOT IN (urgent)))
-  OR ((priority NOT IN (1, 2, 3, 4, 5) OR priority IS EMPTY) AND labels = billing))
-```
-
-Scan again. Under **Policy**, add **Must enter** expectations by numeric issue ID for the two urgent issues in Urgent and the other three in Billing. Return to **Compare** and choose **Compare candidate**. Check for zero changes outside scope and **Jira confirmed**. Choose **Use in draft & check** to rerun the model without saving.
-
-For a read-only native check, look up the first issue under **Jira checks**, expand **All open** and choose **Draft a change for this issue**. Leave the native JQL unchanged, choose **Scan issues**, then **Verify native lists**. This tests the current filter only. Return to **Policy** and discard temporary edits, then [clean up the registered batch](#recover-and-clean-up).
-
-## Try it in Jira without creating issues
-
-1. Pick a type with at least two priorities. Choose **Use guided drafts**, confirm, then **Check without saving**. For five priorities, 18 of 20 cases pass. The two gaps have the first priority and either no labels or only unreferenced labels.
-2. Select a gap, choose **Compare change**, pick **General support**, choose **Suggest JQL** and **Compare candidate**. Expect two resolved cases and no changes outside the scope. With no regression issues, Jira remains unverified and applying the change stays disabled.
-3. Try a different failure. In **Policy**, leave the VIP expectations in place, change the Priority support label from VIP to partner and add a business draft for the first priority. Use the current project and type scope followed by `AND priority =` and the first priority ID. Check without saving. Inspect a **Wrong queue** case where a VIP request has coverage but misses Priority support.
-4. Discard edits to return to the saved policy. For confirmation on real Jira issues, follow the [Jira acceptance run](#jira-acceptance-run).
+---
 
 ## Try the model locally
 
-From the repository root with Node.js 24 and npm, run:
+No Jira site required. From the repository root with **Node.js 24** and `npm`:
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the URL Vite prints in a browser tab. The **Synthetic preview** badge must be present. There are no Jira reads or writes. Saved policy edits live in this tab's session storage. A new independent browser context starts from the original example.
+Open the URL printed by Vite. The **Synthetic preview** badge confirms completely offline local execution (policy drafts use tab session storage; simulations use local browser storage):
 
-1. Check the two synthetic samples. Both meet their expectations. The model checks eight combinations. Two requests with High priority and no VIP label reach only the fallback queue.
-2. Select the High × OTHER cell. Expand both business queue rows to see why each rule excludes the request.
-3. Choose **Compare change**, select **General support**, then **Suggest JQL** and **Compare candidate**. Check the two additions, no out-of-scope changes, and both protected VIP expectations.
-4. Choose **Use in draft & check**. All eight cases should now satisfy the model. This action only changes the draft.
-5. For an independent check, edit the business rules to `labels IN (backup, customer)` and `labels IS EMPTY`, remove example targets and sample expectations, then run without saving. OTHER alone must be a gap. Replacing either business rule with `assignee = currentUser()` must keep the model incomplete.
+1. Both sample requests pass, while the exhaustive model catches **2 of 8** failing combinations (High priority without `VIP` lands only in the fallback queue).
+2. Select the **High × OTHER** cell and expand both business queue rows to inspect the exact clauses that excluded the request.
+3. Choose **Compare change → General support → Suggest JQL → Compare candidate**. Verify **2** resolved cases, **0** out-of-scope changes, and both protected VIP expectations preserved.
+4. Click **Use in draft & check**: all **8 of 8** model cases now pass.
+5. *Optional fail-closed check:* Edit the business rules to `labels IN (backup, customer)` and `labels IS EMPTY`, remove sample targets/expectations, and run without saving—`OTHER` alone is immediately flagged as a gap. Replace either rule with `assignee = currentUser()` to see QueueLab fail closed with an explicit `Unknown` verdict instead of guessing.
+
+---
+
+## Read-only Jira checks
+
+You can test QueueLab safely on any JSM project without creating tickets or editing native queues:
+
+### Guided drafts without creating issues
+1. On **Policy**, pick a work type with at least two priorities, click **Use guided drafts**, confirm, and choose **Check without saving**. On a five-priority project, **18 of 20** model cases pass—immediately flagging the two first-priority gaps (empty labels and `OTHER`).
+2. Select a gap → **Compare change → General support → Suggest JQL → Compare candidate**. QueueLab resolves both gaps with zero out-of-scope side effects, while clearly keeping live Jira verification distinct until regression issues are selected.
+3. Test ownership protection: keep the VIP expectations, change Priority support's label from `VIP` to `partner`, add a new business draft matching the first priority, and click **Check without saving**. Inspect the **Wrong queue** counterexample where a VIP request still has coverage yet misses its designated team. Discard edits to return to the saved policy.
+
+### Inspecting real project data (read-only)
+- **Jira checks**: Enter any visible issue key and click **Find issue** to compare native JSM queue lists against Jira JQL evaluation, inspect each queue's filter, and click **Draft a change for this issue** to jump straight into a candidate comparison.
+- **Compare → Scan issues**: Select a queue, enter candidate JQL, and click **Compare candidate** to verify against policy—or enable **Additional changes for this scan** and run **Scan issues** to preview multiple proposed filter edits together across visible project tickets without supplying issue IDs.
+- **Migrations**: Switch off example data and click **Load Jira inputs** (with an optional live issue key) to inspect your project's actual request types and single-select option IDs.
+- **Simulate**: Click **Read project types** to load live project request types, priorities, statuses, and queues into the simulator, or import sanitized rule JSON to preview changes safely.
+
+---
+
+## Optional controlled checks in an authorized test project
+
+> Creating test issues may trigger project notifications or automation. Use a dedicated empty test project and review the planned batch before confirming creation.
+
+### Live 5-issue Billing verification
+
+1. In an empty dedicated test project, open **Policy → Use guided drafts** in a fresh tab. Keep the project and work type from **In-scope requests** and append `AND resolution IS EMPTY`. Copy that scope into **All requests** and use it as the prefix for two exclusive business drafts: **Billing** (`AND labels = billing`) and **Urgent** (`AND labels = urgent`). Remove the VIP expectations from the working draft (leave shared policy untouched).
+2. Open **Jira checks → Preview five billing cases** and confirm creation when authorized.
+3. Open **Compare**, select **Billing**, replace `billing` with `payments`, and click **Scan issues** (no IDs needed):
+
+| Issue labels | Expected live result |
+| --- | --- |
+| `billing` | **New gap** (dropped from all working queues) |
+| `billing`, `urgent` | **Still covered** by Urgent |
+| `payments` | **Restored** |
+| `payments`, `urgent` | **Overlap** (appears in both teams) |
+| *(empty)* | **Existing gap** |
+
+4. Step through the repairs:
+   - `labels IN (billing, payments)` closes the new gap while leaving 1 existing gap and 2 overlaps.
+   - `AND (labels IS EMPTY OR (labels IN (billing, payments) AND labels NOT IN (urgent)))` covers all 5 live issues—click **Compare candidate** and open **All candidate failures** to see the exhaustive model still catching unreferenced labels (`OTHER`).
+   - Apply the priority-guarded final rule (substituting your project's priority IDs):
+
+```jql
+AND ((priority IN (1, 2, 3, 4, 5) AND (labels IS EMPTY OR labels NOT IN (urgent)))
+  OR ((priority NOT IN (1, 2, 3, 4, 5) OR priority IS EMPTY) AND labels = billing))
+```
+
+5. Add **Must enter** expectations under **Policy** for the 5 issue IDs (2 urgent → Urgent, 3 others → Billing), return to **Compare → Compare candidate**, and confirm **0 changes outside scope** and **Jira confirmed**.
+6. For a read-only native check, look up an issue in **Jira checks**, expand **All open**, choose **Draft a change for this issue**, leave the JQL unchanged, and run **Scan issues → Verify native lists**. Discard temporary edits and [clean up the batch](#recover-and-clean-up).
+
+### Jira acceptance run (20-issue matrix)
+
+1. Open **QueueLab** as a licensed JSM agent. Pick a work type with 2+ priorities, optional labels, editable summary, and no extra required fields.
+2. Start from **Use guided drafts** (or select native queues and assign business/fallback roles) and define your team policy rules. Saving a shared policy requires **Administer Projects**.
+3. Under **Jira checks**, either enter existing numeric issue IDs or click **Preview test matrix** to review all 20 generated combinations before confirming creation in your dedicated test project.
+4. Run Jira checks against the registered IDs (rerun if Jira indexing is still settling) and inspect local vs. live Jira agreement row by row. Export evidence privately if desired.
+5. Add regression expectations for an affected issue (first priority, empty labels → must enter General support) and a protected VIP issue (must stay in Priority support and stay out of General support). Return to **Compare** to confirm the candidate resolves all gaps with live Jira confirmation.
+6. When editing a native queue in Jira, keep the original JQL for rollback, save the verified candidate natively in Jira, and click **Reload & recheck** in QueueLab to confirm the exact saved JQL matches your reviewed policy.
+
+### Portal & SLA observation check
+
+Submit a test request through the project's customer portal, look up its key in **Jira checks → Find issue** to verify native queue agreement, and use **Check SLA cycles before and after a change → Capture SLA baseline** (or **Simulate → Read Jira evidence**) to compare live status and SLA state against your model. Remove portal test tickets directly in Jira when finished.
+
+---
+
+## Optional MCP check
+
+QueueLab's workbench runs standalone with no MCP client required. To verify our **Best App with Atlassian MCP** (`rovo:mcp`) integration—including the companion open-source Agent Skill at [`skills/queuelab-jql-review/SKILL.md`](../skills/queuelab-jql-review/SKILL.md):
+
+1. Install QueueLab on a dedicated test site, save a policy in the workbench, reload it, and copy the **Policy ID** from **Check evidence & scope**.
+2. As a site or organization administrator, open **Atlassian Administration → Apps → Sites → your site → Connected apps → QueueLab** and enable **Expose tools to MCP-compatible apps** (see [Rovo MCP docs](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/)).
+3. In an approved remote MCP client, connect to `https://mcp.atlassian.com/forge/46484fa4-3adf-4019-8ca4-fd7ae1acfe7d`, select your site in the OAuth prompt, review the read-only scopes, and authorize. Verify all three tools are discovered: `queuelab_get_policy`, `queuelab_check_candidate`, and `queuelab_compare_candidate`.
+4. Call `queuelab_get_policy` with your `policyId`. Using the returned `revision`, `policyFingerprint`, and a `queueId`, call `queuelab_check_candidate` and `queuelab_compare_candidate` with a proposed replacement `jql` string (up to 4,096 characters).
+5. Run the identical JQL in **Compare change** inside the QueueLab UI and confirm the 64-character `resultFingerprint` matches bit-for-bit across the UI and both MCP tools. You can also verify stale-revision (`STALE`), unsupported-predicate (`UNKNOWN`), and permission-denial guardrails. None of the tools modify policies or issues.
+6. Disconnect the test client and restore the exposure setting when done.
+
+---
 
 ## Developer installation on a dedicated site
 
-Use the [Forge setup instructions](https://developer.atlassian.com/platform/forge/getting-started/) and a compatible CLI. This workspace was prepared with Forge CLI 16.1.0 and Node 24.24.0. Create a scoped Forge token at [Atlassian account security](https://id.atlassian.com/manage-profile/security/api-tokens). Enter it only at the CLI's prompt. Keep it out of source, shell commands, captures and support tickets.
+Follow Atlassian's [Forge setup guide](https://developer.atlassian.com/platform/forge/getting-started/) using **Node.js 24** and **Forge CLI 16.1.0+**. Generate a scoped API token in [Atlassian account security](https://id.atlassian.com/manage-profile/security/api-tokens) and enter it only at the CLI prompt:
 
 ```sh
 forge login
@@ -111,9 +169,7 @@ npm run build
 cd apps/forge
 ```
 
-The [demo site command](https://developer.atlassian.com/platform/forge/provision-a-demo-development-site/) can reuse a developer's active site. Verify the URL before proceeding. Select or create a dedicated JSM service project on that site. Do not run fixture setup on a production service desk. Verify your account can use JSM queues, browse the project, administer it and create and delete issues.
-
-This repository already contains the registered QueueLab app ID. Contributors should use that registration. Only for a separate development copy, run [forge register QueueLab](https://developer.atlassian.com/platform/forge/cli-reference/register/) once in the Forge app directory and review the developer terms and pricing. Registration replaces the assigned ID in the manifest and creates separate app storage. In the Forge app directory, run:
+The repository includes the registered QueueLab app ID. To run an independent copy under your own registration, run `forge register QueueLab` once inside `apps/forge`. Then lint, deploy, and install onto your dedicated development site:
 
 ```sh
 forge lint
@@ -121,39 +177,15 @@ forge deploy --environment development
 forge install --environment development --product jira --demo-site
 ```
 
-For a specific authorized development site, replace `--demo-site` with `--site your-site.atlassian.net`. Confirm the exact site and access scopes in the prompt. See the [validation log](VALIDATION.md) for the tested environment.
+Replace `--demo-site` with `--site your-site.atlassian.net` to target a specific test site.
 
-## Jira acceptance run
-
-Open **QueueLab** from the **Queues** sidebar as described above. Use a licensed JSM agent account. If Jira asks for consent, review the requested scopes.
-
-1. Check the project, visible native queues and issue type. Choose an issue type with two or more available priorities, optional labels, an editable summary and no other unsatisfied mandatory fields. The priority used by the guided scenario is the first returned value. Check the actual name under **Policy**.
-2. For an empty project choose **Use guided drafts**. These three QueueLab drafts do not create Jira queues. Alternatively, select the native queues you maintain and give each a role. Start with a small set, as native membership is read page by page.
-3. Define the scope, required business coverage, fallback visibility, exclusive groups and positive or negative membership expectations. Run the check. Unsupported predicates must be visible. A shared save requires Administer Projects.
-4. On **Jira checks**, either enter known numeric issue IDs for this project and issue type, or choose **Preview test matrix**. Read all 20 planned cases, the project key and issue type. Creation can trigger site notifications or automation. Type the dedicated project key and confirm creation only when authorized. For a single model failure, open that case first and choose **Preview this case** instead.
-5. Run the Jira checks against the registered IDs. Wait and rerun when indexing is pending. Compare local and Jira values in each row. For the full protocol require 20/20 distinct standard cases, zero unknowns, zero differences, no query errors and no changed fields. Save the exported evidence privately. It contains identifiers and limited issue fields. A single confirmed case verifies only the selected rows and issue.
-6. Add real regression expectations for one affected issue and one issue exercising each target. In the guided example, use the first priority with empty labels and the same priority with VIP. Require the first to enter General support after the change, the second to enter Priority support and stay out of General support. Save and review the original failure. Return to **Compare**. The candidate stays in this tab while editing the policy. Compare it again for fresh evidence.
-7. For a native queue, keep the old rule for a manual rollback. Copy the reviewed candidate, manually save it in Jira and choose **Reload & recheck**. QueueLab checks the exact returned JQL against the policy you reviewed, including unsaved expectations. Review the result before saving the shared policy. Draft edits never write native rules.
-
-After **Verify in Jira**, return to **Workbench** to inspect the linked case. **Add expectation** uses that case's issue ID. To keep the evidence, use **Export** before editing the policy or starting a new run. QueueLab rechecks access, membership and the linked fields before downloading. If the issue has changed or become unavailable, review the case again. A confirmed case and saved regression results have separate statuses.
-
-For an independent ownership check, start with the original guided drafts. In **Policy**, replace the VIP label in Priority support with `partner`. Choose **Add draft** and set the new business queue to the same project, type and first priority condition as Priority support, without its label condition. Leave the VIP expectations intact. Choose **Check without saving**. A VIP request with no partner label must reach the new queue and still fail the Priority support expectation. Review before discarding the edit.
-
-## Optional MCP check
-
-The workbench needs no assistant or MCP client. External access is optional and can be switched off after testing.
-
-1. For release acceptance, install the production build through its Sharing link on a dedicated site. Open the workbench, save a policy, reload it and copy the policy ID from **Check evidence & scope**. Use the same account for the UI and the client.
-2. With the site owner's approval, a site or organization administrator can open **Atlassian Administration → Apps → Sites → your site → Connected apps → QueueLab**. Check the installation and environment, then review **Expose tools to MCP-compatible apps** before enabling access. This setting applies to the installation. See the [Rovo MCP reference](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/).
-3. In an approved remote MCP client, add `https://mcp.atlassian.com/forge/46484fa4-3adf-4019-8ca4-fd7ae1acfe7d` for the shared app. In the OAuth prompt, select that site, review the tools and scopes and authorize the connection. For a custom client, see [Atlassian's required OAuth scopes](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/). Do not send a CLI token to the client. Verify that it lists all three tools.
-4. Call `queuelab_get_policy` with the string `policyId`. Select a queue from the result. For both `queuelab_check_candidate` and `queuelab_compare_candidate` supply that `policyId`, the integer `revision` as `expectedRevision`, `policyFingerprint`, the selected `queueId` and the full proposed `jql` string (up to 4,096 characters). No actor input is needed.
-5. Compare the identical, unmodified JQL in **Compare change** on the reloaded policy. Match **Comparison evidence** to both tools' `resultFingerprint`. Check the model, failure count, Jira evidence, affected members and scope changes. A missing regression set leaves Jira unverified. Try an older revision to check `STALE`, an unsupported function to check `UNKNOWN` and a user without project access to check denial. None of the tools saves changes or creates test issues.
-6. Disconnect the test client and restore the prior exposure setting when the test is over. Record results privately. Tool inputs and results can include project rules, JQL and issue IDs.
+---
 
 ## Recover and clean up
 
-Before deleting test issues, remove any corresponding saved regression expectations or replace them with lasting samples. In **Jira checks**, choose **Refresh** to pick up cleanup from other tabs, then **Export cleanup list**. A RESERVED row can indicate an interrupted creation. Find the exact unique title in the test project, enter its numeric ID in **Recover ID** and choose **Verify & recover**. If no matching issue can be confirmed, retain the record for manual investigation. Avoid repeating the batch blindly.
+QueueLab tracks every test batch with strict identity guards (issue ID, creator, exact unique title, project, work type, and key) so cleanup never touches unrelated tickets:
 
-Choose **Review cleanup** for one registered batch. Verify the displayed IDs and confirm only those issues. Deleted issues cannot be recovered by this app. One failed deletion leaves the other confirmed rows eligible for cleanup. Review any errors and refresh the list before uninstalling.
-
-For **Deletion unconfirmed**, check the issue in Jira. If it still exists, retry **Review cleanup**. A missing issue can mean that you lost access. Only after independently confirming deletion may the original user with project administrator rights choose **Reconcile deletion** and type the exact key. This records an administrator confirmation without issuing another delete. Resolve permission or identity changes with the site administrator. Never use a broad JQL delete. For a development installation, use `forge uninstall` and select the same site and environment.
+1. Before deleting test issues, remove any saved regression expectations referencing them.
+2. In **Jira checks**, click **Refresh** to sync status across tabs and optionally export the cleanup list. If a creation was interrupted (`RESERVED`), enter the issue's numeric ID in **Recover ID** and click **Verify & recover**.
+3. Click **Review cleanup** for the registered batch, verify the displayed IDs, and confirm deletion. Refresh to verify the active ledger is empty.
+4. To uninstall QueueLab from a test site, remove it in **Atlassian Administration → Apps → Sites → your test site → Connected apps** (or run `forge uninstall` for CLI development installs).

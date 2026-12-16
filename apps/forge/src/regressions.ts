@@ -78,14 +78,13 @@ export async function observe(
   requireInput(issues.every(i => i.fields.issueTypeId === policy.domain.issueType.id),
     "A regression issue is outside the selected issue type.");
   const { matches, status } = await jira.stableMatch(projectId, ids, queries);
-  const changed = fingerprint(issues) !== fingerprint(await jira.issues(projectId, ids, selects));
-  if (status === "PENDING_INDEX" || changed) {
+  const pending = () => {
     history.status = "PARTIAL";
     diagnostics.push("Issue fields or search results have not settled. Check again.");
     result.jiraStatus = "PENDING_INDEX";
     return result;
-  }
-  history.observedIssueCount = issues.length;
+  };
+  if (status === "PENDING_INDEX") return pending();
   let unknown = false, disagree = false;
   for (const [index, row] of matches.entries()) {
     if (row.errors.length) {
@@ -113,6 +112,8 @@ export async function observe(
       }
     }
   }
+  if (fingerprint(issues) !== fingerprint(await jira.issues(projectId, ids, selects))) return pending();
+  history.observedIssueCount = issues.length;
   for (const test of policy.regressions) {
     const which = policy.queues.findIndex(q => q.id === test.queueId);
     const row = candidate?.queueId === test.queueId ? matches[matches.length - 1] : matches[which];

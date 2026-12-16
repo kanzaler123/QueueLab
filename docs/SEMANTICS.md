@@ -1,32 +1,69 @@
-# Local model and Jira evidence
+# Verification Engine & JQL Semantics
 
-The table describes the original JSM Cloud development site. The [validation log](VALIDATION.md) covers that site and two production installations. Results are limited to the selected project, issue type, actor and observation window. The [field reference](https://support.atlassian.com/jira-software-cloud/docs/jql-fields/) and [operator reference](https://support.atlassian.com/jira-software-cloud/docs/jql-operators/) informed the implementation.
+QueueLab's deterministic TypeScript engine (**v0.7.1**) models Jira Service Management queue membership, cross-configuration workflow/SLA transitions, and request-type/field migrations with **fail-closed guarantees**—never guessing when a query uses unsupported predicates or incomplete metadata.
 
-| Area | Local behavior | Cloud observation or limit |
+Informed by Atlassian's [JQL fields reference](https://support.atlassian.com/jira-software-cloud/docs/jql-fields/) and [JQL operators reference](https://support.atlassian.com/jira-software-cloud/docs/jql-operators/), and validated directly against live Jira Service Management Cloud sites (see [VALIDATION.md](VALIDATION.md)).
+
+---
+
+## Supported JQL & Domain Model
+
+| Domain | Engine Behavior | Design & Cloud Alignment |
 | --- | --- | --- |
-| Parser | Fast-path JQL parser with Atlaskit JQL AST 4.3.2 / parser 3.1.0 fallback and bounded AST caching. Parentheses, AND before OR, prefix NOT, quoted values, order retained but excluded from membership | Jira accepted the guided policy and compared the same issues with and without ordering. Prefix NOT returns unknown whenever an inner field comparison touches an empty value (preventing a model pass unless another branch resolves the truth value, e.g. `OR labels IS EMPTY`). |
-| Labels | Set membership, =, !=, IN, NOT IN, IS EMPTY, IS NOT EMPTY, IS NULL, IS NOT NULL. Exclusions require a nonempty set and no excluded member | Two empty sets, mixed sets, Unicode and three case variants were read back. The three case queries each matched all three variants. IS NULL / IS NOT NULL parity is verified locally; live Jira reconfirmation pending. |
-| Priority | Resolve by exact ID or unambiguous case-folded name. Missing metadata prevents a complete result | Seven permitted priorities. Real issues used Critical and Highest. The batch included no empty priorities. |
-| Project and type | Fixed to one project and issue type. Type and issuetype resolve against project metadata. | Project key and ID, service request name and ID, and the distinct Task type were checked. |
-| Workflow | Type-specific status IDs, names, and statusCategory (when category metadata is returned). Empty/null or nonempty resolution, including the Unresolved alias. Other resolution names remain unknown. | All 20 issues were Waiting for support with null resolution. `statusCategory` returns unknown when evaluated against another work type. No transition, resolved issue, statusCategory query, or other status was observed in this batch. |
-| Request Type and SLA (Migrations / Simulate) | Contextual `"Request Type"` / `"Customer Request Type"` equality/list matching, `requestTypesInGroup(project, group)` with administrator-supplied membership, and SLA `running()` / `paused()` for one modeled metric | Used only in Migrations and Simulate when explicit request/SLA context is supplied; outside those contexts they stay unknown. Portal groups are separate from JQL request type groups. Business-hours clocks support `Asia/Singapore` and `UTC` with strict `YYYY-MM-DD` holidays. |
-| Single select | Explicit `cf[ID]` syntax or unambiguous single-select display name (never shadowing built-in fields) for standard Jira single-select fields. Option ID or unambiguous name. Only complete create contexts with distinct active options are used. | Urgency had one observed nonempty value and Impact was empty. The four-queue run verified seven probes per field. Display-name resolution is verified locally in engine 0.4.0; live Jira reconfirmation pending. |
-| Unavailable | Missing reads, unknown literals and unsupported expressions stay unknown. A known conjunct can establish false and a known disjunct can establish true | All 20 local predictions for the native Assigned to me query remained unknown. Jira evaluated the query for the signed-in user. |
+| **JQL Parser** | Fast-path parser with `@atlaskit/jql-parser` (3.1.0) / `@atlaskit/jql-ast` (4.3.2) fallback and bounded AST caching. Full support for parentheses, `AND` precedence over `OR`, prefix `NOT`, quoted literals, and `ORDER BY` preservation (excluded from membership). | Validated against Jira's live JQL parse API; prefix `NOT` fails closed (`Unknown`) whenever an inner comparison touches an empty value unless another disjunct resolves the truth value (e.g., `OR labels IS EMPTY`). |
+| **Labels** | Exact set membership with `=`, `!=`, `IN`, `NOT IN`, `IS EMPTY`, `IS NOT EMPTY`, `IS NULL`, `IS NOT NULL`. Exclusions match Jira semantics by requiring a non-empty set with no excluded member. | Models every referenced label alongside `EMPTY` and a synthetic `OTHER` class. Case-folded matching and Unicode labels (`客户`) verified against live Jira Cloud. |
+| **Priority** | Resolves by exact priority ID or unambiguous case-folded name against project create metadata. | Supports multi-priority JSM schemas; missing metadata explicitly prevents false passes. |
+| **Project & Work Type** | Scoped per project and work type; resolves `project`, `type`, and `issuetype` by ID or name. | Guards candidate repairs against spilling into other projects or work types. |
+| **Workflow** | Type-specific `status` IDs/names, `statusCategory`, and empty/non-empty `resolution` (including the `Unresolved` alias). | Cross-type `statusCategory` and custom resolution names fail closed as `Unknown`. |
+| **Request Type & SLA** *(Migrations & Simulate)* | Contextual `"Request Type"` / `"Customer Request Type"` equality/list matching, `requestTypesInGroup(project, group)`, and SLA `running()` / `paused()` predicates. | Evaluates business-hours clocks in `Asia/Singapore` and `UTC` with strict `YYYY-MM-DD` holiday schedules; cleanly separates portal groups from JQL request type groups. |
+| **Single-Select Custom Fields** | Explicit `cf[ID]` syntax or unambiguous single-select display name (never shadowing built-in fields), resolved by option ID or unambiguous active name from complete create contexts. | Preserves distinct handling for empty values, historical stored option IDs, and disabled/renamed options. |
+| **Fail-Closed `Unknown`** | Unrecognized functions (e.g., `currentUser()`), missing field reads, incomplete metadata, or unsupported clauses evaluate to `Unknown`. | Uses three-valued logic: a known `false` conjunct still proves `false` and a known `true` disjunct still proves `true`; any unresolved verdict blocks unsafe auto-confirmation. |
 
-The label abstraction stores the subset of all referenced labels and a separate OTHER flag. For a supported literal equality or IN, the referenced subset determines whether the intersection is empty. For an empty test or exclusion, the flag additionally distinguishes an empty set from a set containing only unreferenced labels. AND and OR preserve those distinctions. Consequently all subsets, including mixtures with OTHER, are needed. A literal named OTHER remains a normal label. Scope, targets and both versions of a candidate refine the same domain.
+---
 
-The default state budget is 2,048. For L distinct labels and P priority classes the initial bound is P × 2^(L+1). Referencing status or statusCategory multiplies the bound by the number of workflow statuses. Referencing resolution multiplies it by two. Starting in engine 0.4.0, when the full Cartesian product exceeds the state budget, the engine applies lossless quotient compression over observationally equivalent unreferenced priority, status (partitioned by category when statusCategory is used), and single-select values so larger real-world domains can still complete soundly within budget. The model does not infer which transitions are possible. Unsupported clauses, runtime uncertain evaluations (such as prefix NOT on empty values or cross-type statusCategory), missing domains, cancellation, no confirmed in-scope states and still-over-budget runs are UNKNOWN. A confirmed violation may still be displayed. No global minimality claim is made.
+## Label Abstraction (`EMPTY` + `OTHER`)
 
-Each referenced single-select field multiplies the state count by its option count plus one for empty. Only fields named by the scope, queues, targets or candidate are read from issues. An absent or obsolete option stays unknown. The model may include an empty value even when new issues have a default. Existing issues are required to confirm these cases. Fixture creation never sets a workflow or custom field.
+Naive sample testing checks only the labels mentioned in a query—missing the exact real-world failures caused by unlabeled tickets or unrelated tags (such as `billing` or `refund`).
 
-As of engine 0.3.1, over-budget comparisons retain changes from the states already visited. For oversized single-select combinations, additional outside-domain probes are skipped. Counts in an incomplete comparison are partial and a zero does not prove absence. A Jira parse error leaves the candidate model UNKNOWN and prevents use of the change.
+QueueLab's label domain tracks:
+1. Every subset of labels explicitly referenced across the scope, queues, targets, and candidate JQL.
+2. A dedicated **`OTHER`** flag representing one or more unreferenced labels.
 
-The guided domain assumes a nonempty priority drawn from the selected create metadata. Changes are guarded against other projects, types, priorities and off-domain status and option values. Create metadata does not establish historical defaults, customer portal submission or assignment. Label case folding is an assumption outside the observed literals. Other custom fields, components, functions including `currentUser()`, SLA/time predicates, history operators, and saved-filter references remain outside the model. Real regression expectations can be observed independently.
+For positive predicates (`=`, `IN`), the referenced subset alone decides membership. For empty checks (`IS EMPTY`) and exclusions (`!=`, `NOT IN`), combining the referenced subset with `OTHER` cleanly distinguishes:
+- an **empty label set** (`[]`),
+- a set containing **only unreferenced labels** (e.g., `["refund"]`), and
+- **mixed sets** combining referenced and unreferenced labels.
 
-## Oracle protocol
+A real label literally named `OTHER` is handled safely as a normal label. Both before and after versions of a candidate always share the identical refined domain.
 
-Starting in development 2.4.0 each queue row carries the queue ID, kind and role. The UI distinguishes Jira queues and QueueLab drafts even if their names and JQL are identical. Earlier exports predate this metadata and remain unchanged.
+---
 
-Select two actual priorities. For each, use all eight subsets of a, b and VIP. VIP is the third, unreferenced value in the probes for a and b. It is also an explicit predicate in the guided queue drafts. Add four single-label cases on the first priority, Alpha, ALPHA, alpha and 客户. A title marker keeps EMPTY genuinely empty. These are Jira issues created under the current agent, with no claim of submission through a JSM request type.
+## State Budget & Lossless Quotient Compression
 
-A single-issue result covers only its returned fields and queries. Record the number of distinct standard cases observed out of 20. Different defaults, automation, hidden fields, an unsettled index, unparsed clauses or query errors prevent confirmation. A mismatch is reported independently from a business-policy failure. A candidate comparison needs affected regression issues and a sample for each target in addition to the local in-scope and outside-scope checks. All claims remain bounded by the actor, selected issues, policy content and observation window.
+The default verification budget is **2,048 states**. For *L* distinct referenced labels and *P* priority classes, the base Cartesian bound is `P × 2^(L+1)`, multiplied by referenced workflow statuses, resolution states (×2), and single-select option counts (+1 for empty).
+
+When the raw Cartesian product exceeds the state budget, Engine 0.4.0+ applies **lossless quotient compression** over observationally equivalent unreferenced priorities, statuses (partitioned by `statusCategory` when referenced), and single-select options. This allows larger real-world JSM schemas to complete soundly within milliseconds while staying inside Forge's runtime limits.
+
+If a policy still exceeds the budget or contains unsupported clauses, QueueLab **fails closed**:
+- Partial comparisons preserve every discovered change from visited states and display confirmed counterexamples immediately.
+- Overall confirmation is withheld (`UNKNOWN`) so a truncated scan or Jira parse error can never masquerade as a clean pass.
+
+---
+
+## Decision Rules in Engine 0.7.1
+
+- **Coverage vs. policy targets**: Issue scans report raw coverage separately from policy agreements. Any confirmed gap within the proposed scope violates required business coverage unless an explicit temporary absence rule allows it; any target whose destination cannot be evaluated stays `Unknown`.
+- **Migration safety**: Making a required single-select field optional can re-enable ticket creation while leaving queue membership uncertain—**Migrations** explicitly flags affected queues as **Needs review** until the proposed filter can be evaluated cleanly.
+- **Deterministic simulation equivalence**: **Simulate** evaluates urgent and excluded requests both while waiting and after recovery. Two automation rule orders count as distinct only when they yield different states, clocks, queue memberships, or violations (ignoring superficial differences such as label order or field insertion order).
+- **Live regression consistency**: When verifying regression issues, QueueLab re-reads issue fields after checking native queues. If a ticket mutates mid-read, QueueLab reports `PENDING_INDEX` and withdraws stale confirmation until re-verified cleanly.
+
+---
+
+## Oracle Verification Protocol
+
+To validate engine parity directly against live Jira Service Management Cloud:
+1. Select two active priorities in a dedicated JSM test project.
+2. Generate all **8 subsets** of `{a, b, VIP}` for each priority (16 combinations), where `VIP` acts as both an unreferenced label for `a`/`b` probes and an explicit predicate in guided drafts.
+3. Add **4 single-label edge cases** on the first priority: `Alpha`, `ALPHA`, `alpha` (case-folding parity) and `客户` (Unicode parity), keeping genuine empty-label rows cleanly empty via unique title markers.
+4. Compare local predictions against live Jira JQL match and native JSM queue membership across every row—tagging each queue row with its exact queue ID, kind (`native` vs. `draft`), and role (`business` vs. `fallback`).
+5. Report prediction mismatches independently from business-policy failures, and require both in-scope/out-of-scope model verification and selected regression confirmations before marking a candidate Jira-confirmed.

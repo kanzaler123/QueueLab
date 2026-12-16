@@ -65,6 +65,16 @@ describe("Single-select field context", () => {
   const field = { id: "42", name: "Urgency", options: [{ id: "5", name: "High" }, { id: "6", name: "Medium" }] };
   const scoped = { ...domain, selects: [field] };
 
+  it("does not infer queue membership from a newly optional field", () => {
+    const p = policy("assignee = currentUser()", "cf[42] IS EMPTY", { domain: scoped });
+    const draft: FieldDraft = { optionId: "5", name: "High", disabled: false,
+      beforeDefault: "", afterDefault: "", beforeRequired: true, afterRequired: false };
+    const omitted = fieldMigration(p, field, draft)[2];
+    expect(omitted.rows.filter(row => !row.probe).map(row => row.status)).toEqual(["Needs review", "Creation enabled"]);
+    expect(omitted.rows.at(-2)?.candidate.match).toBe("unknown");
+    expect(fieldMigration(p, field, { ...draft, afterRequired: true })[2].rows.at(-2)?.status).toBe("Creation blocked");
+  });
+
   it("separates stored IDs from future defaults, required fields and disabled options", () => {
     const p = policy("Urgency = High", "cf[42] = 5", { domain: scoped });
     const draft: FieldDraft = { optionId: "5", name: "High", disabled: false,

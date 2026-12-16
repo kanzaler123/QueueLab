@@ -114,13 +114,9 @@ export async function scan(user: Awaited<ReturnType<typeof openPolicy>>,
       const before = covered(row.before, row.unknownBefore, business);
       const after = covered(row.after, row.unknownAfter, proposed);
       const absenceAllowed = absenceIndex !== undefined ? hits[absenceIndex]?.has(id) : false;
-      if (!wasInScope) {
-        if (after === false && absenceAllowed === undefined) row.outcome = "Unknown";
-        else {
-          row.outcome = "Entered scope";
-          if (policy.coverage && after === false && !absenceAllowed) row.violations.push("No business queue matches.");
-        }
-      } else if (after === false && absenceAllowed === undefined) row.outcome = "Unknown";
+      if (policy.coverage && after === false && absenceAllowed === false) row.violations.push("No business queue matches.");
+      if (after === false && absenceAllowed === undefined) row.outcome = "Unknown";
+      else if (!wasInScope) row.outcome = "Entered scope";
       else if (after === false && absenceAllowed) row.outcome = "Allowed absence";
       else if (before !== undefined && after !== undefined) {
         row.outcome = before ? after ? "Still covered" : "New gap" : after ? "Restored" : "Existing gap";
@@ -131,8 +127,8 @@ export async function scan(user: Awaited<ReturnType<typeof openPolicy>>,
       });
       for (const [i, target] of targets.entries()) {
         const applies = hits[2 + queues.length + i]?.has(id);
-        if (applies === undefined) row.unknownTargets.push(i + 1);
-        else if (applies && !row.unknownAfter.includes(target.queueId) && row.after.includes(target.queueId) !== target.expected) {
+        if (applies === undefined || (applies && row.unknownAfter.includes(target.queueId))) row.unknownTargets.push(i + 1);
+        else if (applies && row.after.includes(target.queueId) !== target.expected) {
           const name = queues.find(q => q.id === target.queueId)!.name;
           row.violations.push(`Target ${i + 1} · ${name} must ${target.expected ? "" : "not "}match when ${target.when}.`);
         }

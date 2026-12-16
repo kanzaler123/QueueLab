@@ -7,7 +7,8 @@ import { FlowEditor } from "./FlowEditor";
 import { Badge, Notice, download, type StartTask } from "./ui";
 
 const answer = (hit: Truth) => hit === "unknown" ? "Unknown" : hit ? "Yes" : "No";
-const outcome = (s: Step) => [s.state, s.cycle, s.onboarding, s.urgent, s.priority, s.labels, s.error];
+const labelSet = (list: string[]) => [...new Set(list.map(l => l.toLowerCase()))].sort();
+const outcome = (s: Step, raw = false) => [s.state, s.cycle, s.onboarding, s.urgent, s.priority, raw ? s.labels : labelSet(s.labels), s.error];
 const timer = (s: Step) => s.cycle === "Not applicable" || s.cycle === "Not started" ? s.cycle
   : !s.clock ? "Timing unknown"
   : (s.clock.remaining < 0 ? -s.clock.remaining + " min overdue" : s.clock.remaining + " min left")
@@ -72,13 +73,17 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
   const run = current[0];
   const x = useMemo(() => expressions(domain, flow), [domain, flow]);
   const change = (patch: Partial<Flow>) => { setFlow({ ...flow, ...patch }); setNotice(""); setActual(undefined); };
-  const signature = (r: Repair, b: number, id: string, legacy = false) => {
+  const signature = (r: Repair, b: number, id: string, saved?: Expected) => {
     const results = get(r, b, id);
     if (results.length !== 1 || results[0].final.error || (!results[0].final.clock && !results[0].final.cycle.startsWith("Not "))) return "";
     const { waiting, final } = results[0];
-    const end = final.selectIds ? [...outcome(final), final.selectIds] : outcome(final);
-    if (legacy) return fingerprint([outcome(waiting), end, final.clock]);
-    return fingerprint([outcome(waiting), waiting.selectIds, waiting.clock, end, final.clock, results[0].allowed, results[0].problems]);
+    const hash = (raw: boolean) => {
+      const end = final.selectIds ? [...outcome(final, raw), final.selectIds] : outcome(final, raw);
+      if (saved?.legacy) return fingerprint([outcome(waiting, raw), end, final.clock]);
+      return fingerprint([outcome(waiting, raw), waiting.selectIds, waiting.clock, end, final.clock, results[0].allowed, results[0].problems]);
+    };
+    if (saved && hash(true) === saved.result) return saved.result;
+    return hash(false);
   };
   const save = (next: Expected[]) => {
     const record: Saved = { flow, type: flow.type, expected: next, domain: fingerprint(domain), version: engineVersion,
@@ -95,7 +100,7 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
   const load = () => {
     try {
       const data: Saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
-      if (!data || data.domain !== fingerprint(domain) || ![engineVersion, "0.6.0", "0.5.0"].includes(data.version) || data.type.name !== flow.type.name) {
+      if (!data || data.domain !== fingerprint(domain) || ![engineVersion, "0.7.0", "0.6.0", "0.5.0"].includes(data.version) || data.type.name !== flow.type.name) {
         setNotice("No matching draft for this project, type and engine version."); return;
       }
       if ([...Object.values(data.flow.queueSources ?? {}), ...Object.values(data.original?.flow.queueSources ?? {})].some(source =>
@@ -103,6 +108,12 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
         setNotice("A source filter changed. Review the current queues before using this draft."); return;
       }
       const items = !data.expected ? [] : Array.isArray(data.expected) ? data.expected : [{ ...data.expected, legacy: true }];
+      const valid = ({ branch, repair }: Pick<FlowSnapshot, "branch" | "repair">) =>
+        Number.isInteger(branch) && branches[branch] && repairs.includes(repair);
+      const selections = data.selection ? [...items, data.selection] : items;
+      if ((data.original && !valid(data.original)) || selections.some(item => !valid(item) || !controls.some(c => c.id === item.input))) {
+        setNotice("Could not read the saved draft."); return;
+      }
       setFlow(data.flow); setExpected(items); clear();
       setOriginal(data.original); setDisabled(data.disabled ?? []); setFilter("All");
       if (data.selection) select(data.selection);
@@ -162,7 +173,7 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
       const change = data.history.find(h => h.fieldIds.includes(id));
       return change ? change.before : fields;
     };
-    const labels = (list?: string[]) => list && JSON.stringify([...new Set(list.map(l => l.toLowerCase()))].sort());
+    const labels = (list?: string[]) => list && JSON.stringify(labelSet(list));
     const option = (id?: string | null) => id === null ? "Empty" : id;
     const values = (s: Step, read: (id: string) => Fields | undefined) => {
       const resolution = read("resolution")?.resolutionId;
@@ -353,7 +364,7 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
       <h2>Regression and handoff</h2>
       {expected.map((item, i) => {
         const missingFields = !item.finalFields && !!domain.selects?.length;
-        const result = missingFields ? "" : signature(item.repair, item.branch, item.input, item.legacy);
+        const result = missingFields ? "" : signature(item.repair, item.branch, item.input, item);
         return <div className="row wrap" key={i}>
           <button onClick={() => select(item)}>{item.input} · {branches[item.branch].name} · {item.repair}</button>
           <Notice tone={result && result === item.result ? "info" : "warning"}>

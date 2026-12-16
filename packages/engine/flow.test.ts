@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { businessClock } from "./calendar";
-import { branches, compareFlow, controls, demoDomain, expressions, initialFlow, repairs, replay, variants } from "./flow";
+import { branches, compareFlow, controls, demoDomain, expressions, initialFlow, repairs, replay, simulateMatrix, variants } from "./flow";
 import { evaluate } from "./jql";
 import { importRule } from "./importRule";
 
@@ -134,6 +134,43 @@ it("detects a new gap after recovery even when waiting was allowed or the earlie
     expect(results.slice(3, 5).map(r => r.result)).toEqual(["Unchanged", "Unchanged"]);
   }
   expect(compareFlow(demoDomain, waitingOnly, repaired, []).results[0].result).toBe("Restored");
+});
+
+it("checks urgent and excluded requests again after recovery", () => {
+  const high = { ...flow, urgent: "priority = 5 AND status = 4" };
+  expect(run(2, 1, high).waiting.urgent).toBe(true);
+  expect(run(2, 1, high).problems).toContain("Urgent request missing");
+  const outside = { ...flow, rule: { ...flow.rule, when: "resolution IS EMPTY" }, queue: "status = 3" };
+  expect(run(4, 0, outside).waiting.onboarding).toBe(false);
+  expect(run(4, 0, outside).problems).toContain("Outside onboarding scope");
+  expect(run(4, 0, { ...outside, checkOnboarding: false }).problems).toEqual([]);
+});
+
+it("distinguishes conflicting recovery rules from independent actions in different orders", () => {
+  const rule = { ...flow.rule, trigger: "Status changed" as const, from: flow.waiting, to: flow.initial,
+    when: "resolution IS EMPTY", action: "Priority" as const, value: flow.high };
+  const labels = { ...rule, name: "Label after recovery", action: "Labels" as const, value: "recovered" };
+  const independent = variants(demoDomain, { ...flow, extra: [rule, labels] }, controls[0], true, true, "Original");
+  expect(independent).toHaveLength(1);
+  expect(independent[0].final).toMatchObject({ priority: flow.high, labels: ["recovered"] });
+  const reordered = { ...labels, value: "SECOND,first,first" };
+  expect(variants(demoDomain, { ...flow, extra: [{ ...labels, value: "first,second" }, reordered] },
+    controls[0], true, true, "Original")).toHaveLength(1);
+  const selects = ["5000000000", "5000000001"].map(id => ({ id, name: "Field " + id, options: [{ id: "8", name: "Mail" }] }));
+  const extra = selects.map(s => ({ ...rule, action: `customfield_${s.id}` as const, value: "8" }));
+  expect(variants({ ...demoDomain, selects }, { ...flow, extra }, controls[0], true, true, "Original")).toHaveLength(1);
+  const conflicting = variants(demoDomain, { ...flow, extra: [rule, { ...rule, value: flow.normal }] },
+    controls[0], true, true, "Original");
+  expect(conflicting.map(r => r.final.priority).sort()).toEqual([flow.high, flow.normal]);
+});
+
+it("agrees with separate replays for every control, branch and repair in the simulation matrix", () => {
+  const rule = { ...flow.rule, action: "Priority" as const, when: "resolution IS EMPTY" };
+  const draft = { ...flow, extra: [{ ...rule, value: flow.normal }, { ...rule, value: flow.high }] };
+  const matrix = simulateMatrix(demoDomain, draft);
+  repairs.forEach((repair, i) => branches.forEach(({ a, b }, j) => controls.forEach((input, k) => {
+    expect(matrix[i][j][k]).toEqual(variants(demoDomain, draft, input, a, b, repair));
+  })));
 });
 
 it("retains custom restrictions and sorting when isolating a single running condition", () => {

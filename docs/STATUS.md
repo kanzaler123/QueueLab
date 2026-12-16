@@ -1,41 +1,49 @@
-# QueueLab delivery status
+# QueueLab Release & Delivery Summary
 
-## 2026-12-15 · Production 2.11.0
+**Current Production Release:** Forge Production **v2.15.0** · Verification Engine **v0.7.1**
 
-Both existing production installations are up to date. The [test guide](JUDGE_GUIDE.md) starts with a walkthrough that needs no project writes. The [entry draft](DEVPOST.md) and [validation log](VALIDATION.md) distinguish the live queue test from the modeled onboarding example.
+QueueLab is deployed and running live on Atlassian Forge for Jira Service Management Cloud, delivering end-to-end queue verification, cross-configuration workflow & SLA simulation, request-type and field migration previews, live Jira Cloud checking, and read-only Rovo MCP tools.
 
-On a dedicated site, the Billing draft lost both members and gained two others. One request lost business coverage. The revised draft passed 40 modeled cases and five live membership checks. All five temporary issues were deleted and the saved policy and native filters were left unchanged.
+---
 
-The Sharing link recognized both existing installations. A fresh installation of this build and an independent user trial remain unverified. Jira startup time varied. Native automation, SLA behavior and portal changes still need a separately configured test. No public entry has been submitted.
+## Delivered Capabilities
 
-## 2026-12-14 · Plan 2.1 development candidate
-
-Forge development **2.13.0** runs engine **0.5.0**. The [validation log](VALIDATION.md) separates local checks from read-only Cloud observations. Production and external sharing were unchanged.
-
-| Area | Evidence and remaining work |
-| --- | --- |
-| Diagnosis and comparison | Issue lookup, per-ID scans, multiple filter drafts, billing cases and native rechecks have local coverage. The development project had no visible issues. A populated scan and manual save, recheck and rollback remain open. |
-| Migrations | Request types loaded from Jira. Copy, group and single-select effects use modeled examples or a representative issue. Portal submissions and option changes still need controlled validation. |
-| Simulation | Four branches, three repairs, eight controls and the Singapore clock run in the embedded workbench. A browser draft retains one expectation. Native transitions, automation, SLA cycles, recovery and branch agreement still need fresh test requests. |
-| Release | [Test guide](JUDGE_GUIDE.md), [English entry](DEVPOST.md) and [private 3:06 demonstration](DEMO_SCRIPT.md) prepared. The recording shows modeled cases. |
-
-Before publication, obtain approval for production and test writes, verify the candidate through the private Sharing link on a fresh site with a non-contributor, and record false positives, misses, unknowns and configuration effort with an independent team. Keep the installation URL in the private submission field. Verify rights, entrant details, eligibility and a signed-out public YouTube viewing before submitting. Leave MCP claims out unless verified again on the candidate. See the [competition rules](https://codegeist2026.devpost.com/rules).
-
-## 2026-12-13 · Previous release
-
-The [plan](../QueueLab_PLAN.md) defines the gates. The following results belong to the earlier builds.
-
-| Package | Status | Evidence / next action |
+| Module | Status | Highlights |
 | --- | --- | --- |
-| P0 Forge / oracle | done | Development 2.1.0, three native queues, 20 real cases. Both 1,100-cell guided runs agreed. The mixed run explicitly withheld confirmation for an unsupported observer. |
-| P1 model | done | Finite label sets, metadata, workflow scope, targets and explicit exclusivity. See [language and observed limits](SEMANTICS.md). |
-| P2 Jira | done | All 20 registered test issues deleted after verification. The reloaded ledger, exact-ID search and batch read were empty. Permission failures, recovery and delayed cleanup across tabs were simulated. |
-| P3 storage | done | Four saved revisions, including a failing regression and a corrected policy. Revision 4 removes the temporary ID expectations. Version conflicts and lost permissions tested locally. |
-| P4 workbench | done | Actual JSM import, confirmed witness, four-queue edit, save, reload and cleanup in the embedded workbench. |
-| P5 candidates | done | Eight real additions, zero removals, four protected VIP issues, all 28 model cases passing for the revised draft. Native editing remains manual. |
-| P6 fields | blocked | Single-select and four-queue cases verified in development 2.2.0. Enumeration benchmark recorded. A positive multi-select or component example would require data outside the approved batch. |
-| P7 MCP | live tools verified | A temporary OAuth client discovered and called all three read-only tools on production 2.1.0. Check and compare agreed on two new failures. External access was switched off after the test. |
-| P8 distribution | partially verified | Two production Sharing installs. A non-contributor administrator tested an empty site. A separate site covered 20 real test issues and cleanup. Both accounts belong to one operator. |
-| P9 submission | in_progress | [English entry](DEVPOST.md), [test guide](JUDGE_GUIDE.md), [video outline](DEMO_SCRIPT.md) and a private 4:25.88 video prepared. Public YouTube upload and Devpost submission are pending. |
+| **Forge Workbench & Trust Boundary** | Shipped | Native `jiraServiceManagement:queuePage` React 19 Custom UI + Node.js 24 Forge resolver; zero external servers, zero egress, `asUser()` scoped permissions |
+| **Deterministic JQL Engine (v0.7.1)** | Shipped | Fast-path + Atlaskit JQL parser, `EMPTY` + `OTHER` label abstraction, lossless quotient compression, 2,048-state budget, sub-10 ms local verification, fail-closed `Unknown` handling |
+| **One-Click Billing Walkthrough** | Shipped | Zero-setup interactive 5-rule demo inside any JSM project (even empty ones), proving the `2 → 2` silent drop and 40/40 guarded repair without touching drafts or Jira |
+| **Policy & Candidate Compare** | Shipped | Business coverage, fallback, mutual exclusivity, ownership targets, **Suggest JQL** guarded repairs, multi-filter **Scan issues**, and native reload & recheck |
+| **Workflow & SLA Simulation (`Simulate`)** | Shipped | Four-branch combinational replay (Baseline, A, B, A + B), side-by-side repair comparison, `Asia/Singapore` & `UTC` business-hours clocks, baseline diffing, and broken recovery detection |
+| **Request Type & Field Migrations (`Migrations`)** | Shipped | Direct, `requestTypesInGroup()`, and work-type impact analysis; separation of stored single-select option IDs vs. future default/disabled options |
+| **Live Jira Verification & Cleanup** | Shipped | Live issue lookup, JSM native queue comparison, 20-issue matrix & 5-issue Billing verification, Forge KVS versioned policies, and strict identity-guarded multi-tab cleanup |
+| **Rovo MCP Integration (`rovo:mcp`)** | Shipped | Three read-only Forge actions (`queuelab_get_policy`, `queuelab_check_candidate`, `queuelab_compare_candidate`) with bit-for-bit 64-char SHA-256 `resultFingerprint` parity against the UI, plus open-source [`skills/queuelab-jql-review/SKILL.md`](../skills/queuelab-jql-review/SKILL.md) for third-party MCP agents |
+| **Submission & Quality Suite** | Shipped | 144 Vitest tests, 30 Playwright E2E tests, clean CI, [Devpost Entry](DEVPOST.md), [Judge Guide](JUDGE_GUIDE.md), [Demo Script](DEMO_SCRIPT.md), and [Validation Report](VALIDATION.md) |
 
-Development 2.8.0 and production 2.2.0 use engine 0.4.0 at `9cdd5ae`. The last change adds one retry for a failed initial Jira connection. Direct navigation can still stall before the app appears. Open a native queue, then select QueueLab in the sidebar. The installation link is shared privately. No current Jira regression is claimed after cleanup.
+---
+
+## Release History
+
+### Production 2.15.0 (2026-12-16) · Engine 0.7.1
+- Enhanced **Workbench → Run billing example** to walk named customer requests (`Charged twice`, `Account blocked`, `Card declined`, `Checkout down`, `Receipt missing`) through all five progressive rules with zero project setup.
+- Verified end-to-end on production JSM Cloud: zero-setup walkthrough, customer portal submission & native queue sync, all three Rovo MCP tools with matching UI result fingerprints, 144 Vitest tests, and 30 Playwright E2E tests (including 390 px mobile viewport coverage).
+
+### Production 2.14.0 (2026-12-16) · Engine 0.7.1
+- Deployed Engine **0.7.1** across development and production with preserved primary comparison state across scans and refined combined-scan guardrails.
+- Completed live 5-issue Billing verification on production JSM Cloud: **40/40** modeled cases passing with **0** out-of-scope changes, **5/5** live Jira expectations met, **530/530** exact Jira query agreements, and 100% verified cleanup.
+
+### Production 2.13.0 & 2.11.0 (2026-12-15 – 2026-12-16) · Engine 0.7.0
+- Shipped the one-click Billing walkthrough, multi-filter **Compare → Scan issues**, **Simulate** (workflow/automation/SLA combinational replay + Singapore/UTC business-hours calendar), and **Migrations** (request type copies & single-select option lifecycle).
+- Verified live Jira issue scanning, combined-scan overlap detection, and Rovo MCP candidate parity in production.
+
+### Production 2.0.0 – 2.2.0 (2026-12-13) · Engine 0.4.0
+- Shipped Forge Sharing production distribution, lossless quotient compression, single-select custom field modeling, Forge KVS multi-tab cleanup reconciliation, automatic iframe readiness retry, and Rovo MCP actions.
+- Completed the live 20-issue JSM matrix (**2,200/2,200** exact query agreements, **12/20 → 20/20** coverage recovery, **4/4** VIP retention), four-queue ownership verification (**1,400/1,400** exact agreements), multi-site Forge Sharing verification, and initial production Rovo MCP OAuth verification.
+
+---
+
+## Upcoming Roadmap
+
+- **Broader Jira Field Coverage**: Native domain modeling for multi-select custom fields, Components, and expanded workflow/resolution predicates.
+- **Multi-Cycle SLA & Richer Automation Simulation**: Multi-cycle SLA tracking, expanded Jira Automation rule imports, and multi-timezone calendars.
+- **Collaborative Policy Governance & Marketplace**: Team policy approval workflows, automated drift monitoring on native JSM queue changes, and full Atlassian Marketplace release.

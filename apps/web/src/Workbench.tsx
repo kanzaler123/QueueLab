@@ -220,7 +220,7 @@ function CaseDetail({ selected, policy, synthetic, compare, verify, remember }: 
       {selected.fixtureId && <p>Test issue ID · {selected.fixtureId}</p>}
       {(selected.violations.length > 0 || selected.fallbackOnly) &&
         <Notice tone={selected.violations.length ? "danger" : "info"}>
-          {selected.fallbackOnly && <><strong>Fallback only</strong><p>No business queue matches this request.</p></>}
+          {selected.fallbackOnly && <><strong>Fallback only</strong><p>This request appears in a backup list but misses every team’s working queue.</p></>}
           {selected.violations.filter(v => !selected.fallbackOnly || v.kind !== "coverage")
             .map((v, i) => <p key={i}>{v.message}</p>)}
         </Notice>}

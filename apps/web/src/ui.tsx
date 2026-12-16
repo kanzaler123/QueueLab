@@ -33,7 +33,7 @@ export function DraftButtons<T>({ scope, source, draft, restore }: {
   const load = () => {
     try {
       const data = JSON.parse(localStorage.getItem(key) ?? "null");
-      if (!data?.draft || data.source !== fingerprint([engineVersion, source])) {
+      if (!data?.draft || ![engineVersion, "0.7.0"].some(v => data.source === fingerprint([v, source]))) {
         setNotice("No matching draft for this source and version."); return;
       }
       restore(data.draft);

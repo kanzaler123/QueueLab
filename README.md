@@ -1,69 +1,106 @@
 # QueueLab
 
-**See which requests your support teams would miss before changing a Jira queue filter.**
+**Catch silently dropped Jira Service Management tickets before you save a single queue filter.**
 
-QueueLab is an Atlassian Forge app for Jira Service Management Cloud. Service desk administrators can compare queue filters, specify which teams must see each kind of request, and check a proposed change against both generated cases and real Jira issues.
+A Jira queue can keep the exact same ticket count—**2 before, 2 after**—and still make a customer's urgent **"Charged twice"** request vanish from every support team's daily list.
 
-Built for [Codegeist 2026](https://codegeist2026.devpost.com/) in the **Apps for Business Teams** category. The [production release](docs/STATUS.md) includes Simulate, Migrations and issue scans. The local preview uses synthetic data.
+**QueueLab** is a native **Atlassian Forge** app for **Jira Service Management Cloud** built for [Codegeist 2026](https://codegeist2026.devpost.com/) (*"Build with context. Ship with confidence."*) in the **Apps for Business Teams** category and targeting the **Best App with Atlassian MCP** bonus track. Living directly inside your JSM **Queues** sidebar, it gives support teams full cross-queue, workflow, SLA, and migration context so they can ship every filter change with confidence—combining deterministic JQL pre-flight verification, workflow & SLA simulation, request-type/field migration previews, live Jira Cloud checking, and **Rovo MCP** tools with **zero external servers** and **zero automatic writes** to your native queues.
 
-Start with **Workbench → Run billing example**. Billing still shows two requests, but both original requests leave and one loses its only team queue. Compare five rules using simulated data without changing your project or draft. The [Jira validation log](docs/VALIDATION.md#live-queue-checks) covers the separate live test.
+[Why QueueLab](#why-queuelab) · [2-Minute Demo](#try-it-in-2-minutes) · [Key Capabilities](#key-capabilities) · [Verified in Jira Cloud](#verified-in-jira-service-management-cloud) · [MCP Agent Skill](skills/queuelab-jql-review/SKILL.md) · [Judge Guide](docs/JUDGE_GUIDE.md) · [Devpost Entry](docs/DEVPOST.md)
 
-Use **Simulate** for the onboarding and SLA example or **Migrations** for request type and single-select examples. In Jira, use **Jira checks** to find a specific issue or **Compare → Scan issues** to find gaps without supplying IDs.
+---
 
-[Try it locally](#try-it-locally) · [Install and test in Jira](docs/JUDGE_GUIDE.md) · [Validation results](docs/VALIDATION.md)
+## Why QueueLab
 
-## A request both teams miss
+Support teams rely on Jira Service Management queues to make sure every customer request lands in front of the right responder. In practice, a valid JQL edit—or a seemingly harmless Automation or SLA change—can silently drop tickets into a fallback list that nobody triages every hour.
 
-Imagine a **High** priority request labeled only `billing`. The service desk can find it in **All requests**, yet neither support team sees it in its working queue.
+Consider a **High** priority customer request labeled only `billing`:
 
-| Queue | Filter in the example | Does the request appear? |
+| Queue | Filter | Appears in queue? |
 | --- | --- | --- |
-| Priority support | High priority and labeled `VIP` | No, it lacks the VIP label |
-| General support | Any priority except High | No, its priority is High |
-| All requests | Every request in scope | Yes, but this is the fallback queue |
+| **Priority support** | High priority and labeled `VIP` | No — lacks the `VIP` label |
+| **General support** | Any priority except High | No — priority is High |
+| **All requests** | Every open request in scope | Yes — buried in the fallback list |
 
-The fix should bring this request into General support while keeping High priority VIP requests out of that queue. QueueLab shows which requests each draft adds or removes and flags any broken expectations. An administrator reviews and applies native queue edits in Jira. QueueLab never assigns issues or overwrites native filters.
+The same trap happens when renaming labels: swapping `labels = billing` to `labels = payments` can leave the Billing queue at **2 requests before and 2 requests after**, while both original tickets silently leave and **Charged twice** disappears from every working team queue.
 
-## Try it locally
+QueueLab catches these silent drops **before** you touch Jira, proposes guarded JQL fixes with zero out-of-scope side effects, and lets you verify changes directly against live Jira issues while keeping administrators 100% in control of native queue edits.
 
-Run these commands from the repository root with Node.js 24 and npm.
+---
+
+## Key Capabilities
+
+- **One-Click Billing Walkthrough (`Workbench → Run billing example`)** — Experience the core problem and solution in 60 seconds inside any JSM project (even an empty one) with zero setup, then click **Back to workbench** to run the full live verification engine against your project's real queues and Jira issues.
+- **Deterministic Bounded Verification Engine (`Policy` & `Compare`)** — Exhaustively evaluates JQL filter combinations up to 2,048 states in milliseconds using a TypeScript engine with lossless quotient compression and explicit `EMPTY` + `OTHER` label modeling. Automatically catches unseen labels (such as `refund`) that sample tests miss, generates guarded **Suggest JQL** repairs, and scans live visible Jira issues without requiring issue IDs.
+- **Cross-Configuration Workflow & SLA Simulation (`Simulate`)** — Replay how **Automation rules + Workflow transitions + SLA pause/resume clocks + Business-hours calendars (`Asia/Singapore`, `UTC`, holidays) + Queue JQL** interact together. Isolate combinational failures (where neither Change A nor Change B drops tickets alone, only A + B together), compare repair trade-offs side by side, detect broken recovery transitions, and spot SLA overdue regressions even when queue coverage holds.
+- **Request Type & Field Migration Previews (`Migrations`)** — Preview duplicating or renaming a request type across direct, `requestTypesInGroup()`, and work-type filters, and separate historical stored single-select option IDs from future default and disabled-option behavior.
+- **Live Jira Cloud Verification & Managed Cleanup (`Jira checks`)** — Look up any visible issue, compare QueueLab predictions directly against Jira JQL matches and native JSM queue lists, pin real regression expectations, and safely manage opt-in test batches with strict identity-guarded cleanup.
+- **100% Native Atlassian Forge + Rovo MCP (`rovo:mcp`) + Open-Source Agent Skill** — Runs natively inside JSM Cloud (`jiraServiceManagement:queuePage`, React 19 Custom UI, Node.js 24, Forge KVS) with zero external backend and zero data egress. Built **fail-closed by design**: unsupported predicates (such as `currentUser()`) are explicitly flagged `Unknown` rather than silently guessed. Exposes three read-only Rovo MCP tools (`queuelab_get_policy`, `queuelab_check_candidate`, `queuelab_compare_candidate`) with SHA-256 `resultFingerprint` parity against the UI, paired with the open-source [`skills/queuelab-jql-review/SKILL.md`](skills/queuelab-jql-review/SKILL.md) recipe for third-party MCP agents (Claude Code, Cursor, VS Code).
+
+---
+
+## Try It in 2 Minutes
+
+### Option A · One click inside Jira Service Management Cloud
+
+1. Install QueueLab on a JSM Cloud site using the Forge Sharing link provided with the submission (see [docs/JUDGE_GUIDE.md](docs/JUDGE_GUIDE.md)).
+2. Open any service project (even an empty one), go to **Queues → Apps → QueueLab**.
+3. On **Workbench**, click **Run billing example** and step through **Try next fix** four times to watch **Charged twice** disappear at `2 → 2`, see the model catch an unseen `refund` gap across all five priorities, and verify the final guarded rule passing **40/40** cases with **0** changes outside scope.
+4. Explore **Simulate** (the missing early-shipment laptop scenario) and **Migrations** (request type & single-select option impact), or run **Jira checks** and **Compare → Scan issues** on live project tickets.
+
+### Option B · Instant local preview (no Jira account required)
+
+Requires **Node.js 24** and `npm`:
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite in a browser tab. **Synthetic preview** runs without a Jira account. Policy drafts use tab session storage. Saved simulations use local browser storage.
+Open the URL printed by Vite in your browser. **Synthetic preview** runs completely offline with tab-local session storage and browser-local simulation drafts:
 
-1. Both sample requests pass, but only **6 of 8** generated cases pass. Select **Failed 2** to see the gaps.
-2. Open the **High** × **OTHER** cell. Here, `OTHER` represents labels outside the filters, such as `billing`. The second gap is a High priority request with no labels.
-3. Choose **Compare change** → **General support** → **Suggest JQL** → **Compare candidate**. Check that two cases are resolved and none change outside the selected scope.
-4. Choose **Use in draft & check**. All **8 of 8** cases should pass. **Jira unverified** is expected because the preview makes no Jira requests.
+1. Notice both sample requests pass, while the exhaustive model flags **2 of 8** generated cases failing. Select **Failed 2** to inspect the gaps.
+2. Open the **High × OTHER** cell (`OTHER` represents any label outside the filters, such as `billing`) and inspect why each team queue excluded it.
+3. Choose **Compare change → General support → Suggest JQL → Compare candidate** to verify that both gaps close with zero out-of-scope changes and all protected VIP rules intact.
+4. Choose **Use in draft & check** to confirm **8 of 8** cases pass.
 
-## Check real issues in Jira
+---
 
-Follow the [developer installation guide](docs/JUDGE_GUIDE.md#developer-installation-on-a-dedicated-site) on a dedicated test site. Open **Queues → Apps → QueueLab**, import visible queues or use guided drafts, then follow the [Jira test procedure](docs/JUDGE_GUIDE.md#jira-acceptance-run). Creating test issues can trigger notifications and automation. Review the proposed issues first and [clean up the registered batch](docs/JUDGE_GUIDE.md#recover-and-clean-up) afterward.
+## Verified in Jira Service Management Cloud
 
-In a [controlled test on one Jira Service Management Cloud site](docs/VALIDATION.md), we compared two versions of the General support draft against the same 20 test issues.
+QueueLab has been deployed to Atlassian Forge production (**v2.15.0**, engine **0.7.1**) and verified directly against live Jira Service Management Cloud sites:
 
-| Result | Original | Revised |
-| --- | ---: | ---: |
-| Issues visible in at least one support team's queue | 12/20 | 20/20 |
-| Issues visible only in the fallback queue | 8/20 | 0/20 |
-| Protected VIP issues retained in Priority support | 4/4 | 4/4 |
-| Predictions that agreed with Jira across 55 queries | 1,100/1,100 | 1,100/1,100 |
+| Live Jira Cloud Verification | Key Result |
+| --- | --- |
+| **20-issue JSM queue coverage matrix** (before & after fix) | **12/20 → 20/20** business queue coverage (**8/8** silent gaps eliminated), **4/4** protected VIP issues retained in Priority support |
+| **Live JQL prediction accuracy** (55 queries × 20 issues, before & after) | **2,200 / 2,200** predictions matched Jira Cloud (**100%**, 0 mismatches); reproduced on a second JSM Cloud site with a 5-priority schema |
+| **Live Billing 5-rule progression** (Production 2.14.0) | Reproduced the `2 → 2` member swap; final guarded rule passed **40/40** modeled cases (**0** out-of-scope changes), **5/5** live expectations, and **530 / 530** Jira query checks |
+| **Four-queue ownership verification** (70 queries × 20 issues) | **1,400 / 1,400** Jira query checks matched while flagging **4/4** VIP tickets misrouted into the wrong team queue |
+| **Rovo MCP end-to-end verification** (Production 2.15.0) | All **3** read-only Rovo MCP tools executed via OAuth with exact 64-character SHA-256 `resultFingerprint` parity against the UI |
+| **Automated test suite** | **144 Vitest tests** + **30 Playwright Chromium E2E tests** + ESLint + TypeScript + `forge lint` |
 
-QueueLab predicted Jira's results correctly even when the original filters missed eight requests. Checking the team's expectations separately exposed that gap. We removed all 20 test issues afterward.
+Full details and reproducible procedures are documented in [Validation & Benchmarks](docs/VALIDATION.md), [Judge Guide](docs/JUDGE_GUIDE.md), [Engine Semantics](docs/SEMANTICS.md), and [Architecture Decisions](docs/DECISIONS.md).
 
-## Development
+---
 
-The [React workbench](apps/web) calls [Forge functions](apps/forge) that store versioned policies in Forge KVS. The [TypeScript engine](packages/engine) checks both versions against the same field combinations. The [Jira adapter](packages/jira) compares predictions with issues visible to the signed-in user.
+## Architecture & Development
 
-The default model limit is 2,048 states. Unsupported JQL, missing field metadata, or an incomplete scan prevent a full pass. See [supported fields and model limits](docs/SEMANTICS.md).
+| Path | Responsibility |
+| --- | --- |
+| [apps/web](apps/web) | React 19 Forge Custom UI workbench (Workbench, Policy, Compare, Migrations, Simulate, Jira checks, Billing example) |
+| [apps/forge](apps/forge) | Node.js 24 Forge resolver, Rovo MCP read-only action handlers, Forge KVS versioned policy & fixture store |
+| [packages/engine](packages/engine) | Deterministic JQL parser/evaluator, bounded model checker (2,048-state budget + quotient compression), flow/SLA simulator, migration analyzer |
+| [packages/jira](packages/jira) | Jira Cloud REST & JSM Service Desk API adapter (`asUser()`), native queue comparator, managed test-fixture lifecycle |
+| [packages/contracts](packages/contracts) | Shared TypeScript schemas and SHA-256 policy/result fingerprinting |
+| [skills/queuelab-jql-review/SKILL.md](skills/queuelab-jql-review/SKILL.md) | Open-source Agent Skill teaching third-party MCP agents how to review JSM queue changes safely via QueueLab's Rovo MCP tools |
+
+### Commands
 
 | Command | Purpose |
 | --- | --- |
-| `npm test` | Run local engine and integration tests with simulated external responses |
-| `npx playwright install chromium` | Install Chromium for the browser tests if needed |
-| `npm run test:e2e` | Exercise the synthetic preview in Chromium |
-| `npm run build` | Type-check and bundle the Forge UI and functions |
+| `npm run dev` | Start the local offline synthetic preview with Vite |
+| `npm test` | Run all 144 Vitest engine, flow, Jira adapter, Forge resolver, and oracle tests |
+| `npm run lint` | Lint all apps, packages, and tests with ESLint |
+| `npx playwright install chromium` | Install Chromium for browser E2E tests if needed |
+| `npm run test:e2e` | Run all 30 Playwright E2E scenarios across desktop and mobile viewports |
+| `npm run build` | Type-check and bundle the Forge Custom UI and Node.js 24 resolver |

@@ -115,6 +115,7 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     expect(search).toHaveBeenCalledWith("74", "6", 30);
     expect(result.rows.map(r => r.outcome)).toEqual(["New gap", "Still covered", "Restored", "Still covered", "Existing gap"]);
     expect(result.rows[0].after).toEqual(["draft-all"]);
+    expect(result.rows.filter(r => r.violations.includes("No business queue matches.")).map(r => r.key)).toEqual(["HD-1", "HD-5"]);
     expect(result.rows[3]).toMatchObject({ after: [billing.id, urgent.id, "draft-all"], violations: [] });
     for (const side of ["before", "after"] as const) expect(result.rows.filter(r => r[side].includes(billing.id))).toHaveLength(2);
     policy.exclusive = [[billing.id, urgent.id]];
@@ -133,11 +134,28 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     const withAbsence = { ...input, options: { allowAbsence: "labels = billing" } };
     const permitted = await invoke<ImpactScan>("scan", withAbsence);
     expect(permitted.rows.map(r => r.outcome)).toEqual(["Allowed absence", "Still covered", "Restored", "Still covered", "Existing gap"]);
+    expect(permitted.rows[0].violations).toEqual([]);
+    const optional = await invoke<ImpactScan>("scan", { ...input, policy: { ...policy, coverage: false } });
+    expect(optional.rows[0]).toMatchObject({ outcome: "New gap", violations: [] });
     vi.mocked(JiraClient.prototype.parse).mockImplementationOnce(async queries => queries.map(q => q === "labels = absent" ? ["invalid"] : []));
     const uncertain = await invoke<ImpactScan>("scan", { ...input, options: { allowAbsence: "labels = absent" } });
     expect(uncertain.rows[0].outcome).toBe("Unknown");
     search.mockResolvedValueOnce(issues).mockResolvedValueOnce(issues.slice(1));
     await expect(invoke("scan", input)).rejects.toThrow(/set changed/);
+  });
+
+  it("reports an applicable target as unverified when its queue query fails", async () => {
+    const policy = await guided();
+    vi.spyOn(JiraClient.prototype, "search").mockResolvedValue([
+      { id: "1", key: "HD-1", fields: { projectId: "74", issueTypeId: "6" } },
+    ]);
+    vi.spyOn(JiraClient.prototype, "stableMatch").mockImplementation(async (_, ids, queries) => ({
+      status: "STABLE", matches: queries.map((_, i) => i === 1
+        ? { matchedIssues: [], errors: ["Unavailable"] } : { matchedIssues: ids, errors: [] }),
+    }));
+    const report = await invoke<ImpactScan>("scan", { policy, queueId: "draft-priority", jql: "priority = 7" });
+    expect(report.rows[0]).toMatchObject({ unknownAfter: ["draft-priority"], unknownTargets: [1] });
+    expect(report.rows[0].violations).toHaveLength(1);
   });
 
   it("separates scope moves from gaps across work types and evaluates each filter on the original IDs", async () => {
@@ -313,6 +331,30 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     expect(JiraClient.prototype.lastChange).toHaveBeenCalledWith("85", ["priority"], []);
     read.mockResolvedValueOnce(issue).mockResolvedValueOnce({ ...issue, fields: { ...issue.fields, priorityId: "7" } });
     await expect(invoke("lookup", { key: "HD-85" })).rejects.toThrow(/changed/);
+  });
+
+  it("uses status changes for category history and leaves other missing historical values unknown", async () => {
+    const queues = ["statusCategory = Done", "statusCategory = Done AND priority = 7"]
+      .map((jql, i) => ({ ...project().queues[0], id: String(i + 1), jql }));
+    vi.mocked(JiraClient.prototype.importProject).mockResolvedValue({ ...project(), queues });
+    vi.mocked(JiraClient.prototype.issueTypes).mockResolvedValue([{ id: "6", name: "Incident", statuses: [
+      { id: "1", name: "New", category: { id: "2", name: "To Do", key: "new" } },
+      { id: "2", name: "Closed", category: { id: "3", name: "Done", key: "done" } },
+    ] }]);
+    vi.spyOn(JiraClient.prototype, "issue").mockResolvedValue({
+      id: "5", key: "HD-5", fields: { projectId: "74", issueTypeId: "6", statusId: "2", priorityId: "7" },
+    });
+    vi.spyOn(JiraClient.prototype, "lastChange").mockImplementation(async (_, fields, history) => {
+      expect(fields).toContain("status");
+      history!.push({ at: "2026-12-16", fields: ["Status"], fieldIds: ["status"], fromStatus: "1", toStatus: "2" });
+      return undefined;
+    });
+    vi.spyOn(JiraClient.prototype, "stableMatch").mockResolvedValue({
+      status: "STABLE", matches: queues.map(() => ({ matchedIssues: ["5"], errors: [] })),
+    });
+    vi.spyOn(JiraClient.prototype, "queueMembership").mockResolvedValue(["5"]);
+    const report = await invoke<QueueLookup>("lookup", { key: "HD-5" });
+    expect(report.history?.[0].replay).toMatchObject([{ before: false, after: true }, { before: false, after: "unknown" }]);
   });
 
   it("checks fields used by the simulation even when the native filters omit them", async () => {
@@ -552,6 +594,29 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     const plan = await invoke<FixturePlan>("previewFixtures", { policy });
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_001);
     await expect(invoke("createFixture", { plan, index: 0, confirmedProjectKey: "HD" })).rejects.toThrow(/expired/);
+  });
+
+  it("withholds confirmation when an issue changes during the native queue read", async () => {
+    const { policy } = await invoke<Workspace>("load", {});
+    policy.queues[0].role = "business";
+    policy.regressions = [{ issueId: "5", queueId: "34", expected: true }];
+    let priorityId = "7";
+    vi.spyOn(JiraClient.prototype, "issues").mockImplementation(async () => [
+      { id: "5", key: "HD-5", fields: { projectId: "74", issueTypeId: "6", priorityId } },
+    ]);
+    vi.spyOn(JiraClient.prototype, "stableMatch").mockImplementation(async (_, ids, queries) => ({
+      status: "STABLE", matches: queries.map(() => ({ matchedIssues: ids, errors: [] })),
+    }));
+    vi.spyOn(JiraClient.prototype, "queueMembership").mockImplementation(async () => {
+      priorityId = "9";
+      return ["5"];
+    });
+    expect(await invoke("check", { policy })).toMatchObject({
+      jiraStatus: "PENDING_INDEX", history: { status: "PARTIAL", observedIssueCount: 0 },
+    });
+    priorityId = "7";
+    const candidate = { policy, queueId: "34", jql: "priority = 7 ORDER BY created DESC" };
+    expect(await invoke("compare", candidate)).toMatchObject({ safe: false, jiraStatus: "PENDING_INDEX" });
   });
 
   it("leaves a candidate unverified if no observed issue exercises its change or target", async () => {

@@ -45,7 +45,7 @@ function scenario(id: string, title: string, rules: Rule[], before: Scenario, af
     const observed = rule.probe ? undefined : sample?.queues.find(q => q.id === rule.id);
     const conflict = observed && observed.match !== "unknown" && current.match !== "unknown" && observed.match !== current.match;
     const status = conflict ? "Baseline differs" : after.blocked ? "Creation blocked"
-      : before.blocked && !after.uncertain ? "Creation enabled"
+      : before.blocked && candidate.match !== "unknown" ? "Creation enabled"
       : current.match === "unknown" || candidate.match === "unknown" || observed?.match === "unknown" ? "Needs review"
       : current.match !== candidate.match ? "Affected"
       : current.referenced || candidate.referenced ? "Referenced · unchanged" : "Unchanged";

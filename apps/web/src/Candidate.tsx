@@ -290,7 +290,7 @@ export function Candidate({ policy, draft, setDraft, scope, synthetic, item, sta
   const settings: ScanSettings = draft?.settings ?? { extra: {}, disabled: [], options: {}, days: "" };
   const { extra, disabled, options, days } = settings;
   const toggle = (ids: string[], id: string) => ids.includes(id) ? ids.filter(v => v !== id) : [...ids, id];
-  const business = options.business ?? policy.queues.filter(q => q.role === "business").map(q => q.id);
+  const business = policy.queues.filter(q => options.business?.includes(q.id) ?? (q.role === "business")).map(q => q.id);
   const [copied, setCopied] = useState(false);
   const queue = policy.queues.find(q => q.id === queueId);
   const jql = draft?.jql ?? queue?.jql ?? "";
@@ -300,10 +300,15 @@ export function Candidate({ policy, draft, setDraft, scope, synthetic, item, sta
     setResult(undefined);
     setScan(undefined);
   };
-  const configure = (patch: Partial<ScanSettings>) => {
+  const active = Object.fromEntries(Object.entries(extra).filter(([id]) => !disabled.includes(id) && policy.queues.some(q => q.id === id)));
+  const configure = (patch?: Partial<ScanSettings>) => {
     setDraft({ policy, queueId, jql, settings: { ...settings, ...patch } });
-    setCopied(false);
-    setResult(undefined);
+    if (patch || disabled.includes(queueId) || Object.keys(active).length || options.types?.length ||
+      options.allowAbsence?.trim() || (options.scope ?? policy.scope) !== policy.scope ||
+      policy.queues.some(q => business.includes(q.id) !== (q.role === "business"))) {
+      setCopied(false);
+      setResult(undefined);
+    }
     setScan(undefined);
   };
   const actionable = result?.safe && result.after.model.complete && result.after.model.status === "PASS_MODEL" &&
@@ -352,7 +357,11 @@ export function Candidate({ policy, draft, setDraft, scope, synthetic, item, sta
             })}><WandSparkles />Suggest JQL</button>}
             <button className="primary" disabled={!jql.trim() || jql === queue.jql || jql.length > maxJqlLength} onClick={() => {
               setResult(undefined);
-              start("Comparing queue membership", async options => setResult(await client.compare(policy, queueId, jql, options)));
+              start("Comparing queue membership", async options => {
+                const comparison = await client.compare(policy, queueId, jql, options);
+                options.signal.throwIfAborted();
+                setResult(comparison);
+              });
             }}><GitCompareArrows />Compare candidate</button>
           </div>
           <p className="muted">A suggestion can add missing cases or remove an exclusive overlap from the selected queue. Review the JQL and check its impact.</p>
@@ -403,12 +412,11 @@ export function Candidate({ policy, draft, setDraft, scope, synthetic, item, sta
               {[7, 30, 90].map(n => <option key={n} value={n}>Last {n} days</option>)}
             </select>
           </label>
-          <button disabled={!jql.trim() || jql.length > maxJqlLength} onClick={() => {
-            configure({});
+          <button disabled={!disabled.includes(queueId) && (!jql.trim() || jql.length > maxJqlLength)} onClick={() => {
+            configure();
             start("Scanning visible Jira issues", async ({ signal }) => {
-              const active = Object.fromEntries(Object.entries(extra).filter(([id]) => !disabled.includes(id)));
               const next = await client.scan(policy, queueId, disabled.includes(queueId) ? queue.jql : jql,
-                days ? Number(days) : undefined, active, options);
+                days ? Number(days) : undefined, active, options.business ? { ...options, business } : options);
               signal.throwIfAborted();
               setDraft({ policy, queueId, jql, settings, preview: next });
               setReview(undefined);
@@ -445,8 +453,11 @@ export function Candidate({ policy, draft, setDraft, scope, synthetic, item, sta
                 const { router } = await import("@forge/bridge");
                 await router.open(`/jira/servicedesk/projects/${encodeURIComponent(policy.domain.project.key)}/queues`);
               })}><ExternalLink />Open Jira queues</button>
-              <button className="primary" onClick={() => recheck(queueId, jql)}><RefreshCw />Reload & recheck</button>
-            </> : <button className="primary" disabled={!actionable} onClick={() => stage(queueId, jql)}>Use in draft & check</button>}
+              <button className="primary" onClick={() => { setResult(undefined); recheck(queueId, jql); }}><RefreshCw />Reload & recheck</button>
+            </> : <button className="primary" disabled={!actionable} onClick={() => {
+              setResult(undefined);
+              stage(queueId, jql);
+            }}>Use in draft & check</button>}
           </div>
         </section>
       </>}

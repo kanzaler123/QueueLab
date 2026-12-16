@@ -3,7 +3,6 @@ import { Download, FlaskConical, RefreshCw, Trash2 } from "lucide-react";
 import * as client from "../../../packages/client";
 import { fingerprint, type Fixture, type FixturePlan, type OracleReport, type Policy, type QueueLookup, type SlaCycle, type Truth, type Witness, type Workspace } from "../../../packages/contracts";
 import { engineVersion } from "../../../packages/contracts/run";
-import { representsCase } from "../../../packages/engine/case";
 import { OracleMatrix } from "./OracleMatrix";
 import { Badge, Dialog, Notice, count, download, labelName, priorityName, workflowName, type StartTask } from "./ui";
 
@@ -13,7 +12,7 @@ type Props = {
   start: StartTask;
   selected?: Witness;
   setFixtures: (records: Fixture[]) => void;
-  verified: (issueId: string, report: OracleReport) => void;
+  rechecked: (ids: string[], report: OracleReport | undefined, labels: string[]) => string | undefined;
   draft: (id: string, issue: QueueLookup["issue"]) => void;
 };
 
@@ -34,7 +33,7 @@ function SlaReview({ start, policy }: { start: StartTask; policy: Policy }) {
   const [baseline, setBaseline] = useState<QueueLookup>();
   const [latest, setLatest] = useState<QueueLookup>();
   const compare = (first: QueueLookup, next?: QueueLookup) => {
-    const rows: { name: string; before?: SlaCycle; after?: SlaCycle; result: string }[] = [];
+    const rows: { name: string; before?: SlaCycle; after?: SlaCycle; beforeState?: string; afterState?: string; result: string }[] = [];
     for (const metric of first.metrics ?? []) {
       const current = next?.metrics?.find(m => m.id === metric.id);
       for (const before of metric.completed ?? []) {
@@ -49,8 +48,19 @@ function SlaReview({ start, policy }: { start: StartTask; policy: Policy }) {
         const same = before.start !== undefined && before.start === current?.active?.start;
         const after = same ? current?.active : current?.completed?.find(c => before.start !== undefined && c.start === before.start);
         rows.push({ name: metric.name + " · Ongoing", before, after,
+          beforeState: metric.cycle, afterState: same ? current?.cycle : after && "Completed",
           result: !after ? "Unverified" : !same ? "Cycle completed" : after.goalMs === undefined || before.goalMs === undefined
             ? "Goal unverified" : before.goalMs !== after.goalMs ? "Goal changed on active cycle" : "Same goal on active cycle" });
+      }
+    }
+    const matched = new Set(rows.map(row => row.after));
+    for (const metric of next?.metrics ?? []) {
+      for (const after of [...metric.completed ?? [], metric.active]) {
+        if (!after || matched.has(after)) continue;
+        const active = after === metric.active;
+        rows.push({ name: metric.name + (active ? " · Ongoing" : " · Completed"), after,
+          afterState: active ? metric.cycle : undefined,
+          result: after.start === undefined ? "Unverified" : "First seen on recheck" });
       }
     }
     return rows;
@@ -71,23 +81,29 @@ function SlaReview({ start, policy }: { start: StartTask; policy: Policy }) {
         before: baseline.metrics, after: data.metrics, checks: compare(baseline, data) });
     });
   };
-  const describe = (cycle?: SlaCycle) => cycle ? [cycle.goalMs, cycle.elapsedMs, cycle.remainingMs]
+  const rows = baseline ? compare(baseline, latest) : [];
+  const describe = (cycle?: SlaCycle, state?: string) => cycle ? (state ? state + " · " : "") + [cycle.goalMs, cycle.elapsedMs, cycle.remainingMs]
     .map(ms => ms === undefined ? "?" : Math.round(ms / 600) / 100).join(" / ") : "Unknown";
   return <details><summary>Check SLA cycles before and after a change</summary>
-    <p>Keep this view open. Compare the same request after a manual change. Elapsed time alone cannot prove recalculation.</p>
+    <p>Read again after a change to see new cycles alongside the original ones. Use the latest reading as your baseline to track them from now on.</p>
     <div className="row wrap">
       <label>SLA request key<input value={key} onChange={e => { setKey(e.target.value); setBaseline(undefined); setLatest(undefined); }} /></label>
       <button disabled={!key.trim()} onClick={() => read(false)}>{baseline ? "Read cycles again" : "Capture SLA baseline"}</button>
       {latest && <button onClick={() => read(true)}>Recheck and export cycles</button>}
+      {latest && <button onClick={() => { setBaseline(latest); setLatest(undefined); }}>Use latest as baseline</button>}
     </div>
     {baseline && <>
       <p>{baseline.issue.key} · {baseline.observedAt} → {latest?.observedAt ?? "Awaiting recheck"} · Goal / elapsed / remaining minutes</p>
-      {!compare(baseline).length && <Notice tone="warning">No ongoing or completed cycles to compare.</Notice>}
-      <div className="scroll"><table><thead><tr><th>Metric and start</th><th>Original</th><th>Current</th><th>Finding</th></tr></thead>
-        <tbody>{compare(baseline, latest).map((r, i) => <tr key={i}>
-          <th>{r.name} · {r.before?.start ? new Date(r.before.start).toISOString() : "Unknown start"}</th>
-          <td>{describe(r.before)}</td><td>{describe(r.after)}</td><td>{r.result}</td>
-        </tr>)}</tbody></table></div>
+      {!rows.length ? <Notice tone="warning">No ongoing or completed cycles to compare.</Notice> :
+        <div className="scroll"><table><thead><tr><th>Metric and start</th><th>Original</th><th>Current</th><th>Finding</th></tr></thead>
+          <tbody>{rows.map((r, i) => {
+            const start = r.before?.start ?? r.after?.start;
+            return <tr key={i}>
+              <th>{r.name} · {start !== undefined ? new Date(start).toISOString() : "Unknown start"}</th>
+              <td>{r.before ? describe(r.before, r.beforeState) : "No baseline"}</td>
+              <td>{latest ? describe(r.after, r.afterState) : "—"}</td><td>{latest ? r.result : "Awaiting recheck"}</td>
+            </tr>;
+          })}</tbody></table></div>}
     </>}
   </details>;
 }
@@ -137,7 +153,7 @@ export function IssueLookup({ issueKey, start, draft }: { issueKey?: string; sta
   </>;
 }
 
-export function JiraChecks({ policy, workspace, start, selected, setFixtures, verified, draft }: Props) {
+export function JiraChecks({ policy, workspace, start, selected, setFixtures, rechecked, draft }: Props) {
   const { domain } = policy;
   const [ids, setIds] = useState("");
   const [report, setReport] = useState<OracleReport>();
@@ -182,24 +198,21 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
   function runOracle(exportResult = false) {
     setReport(undefined);
     setCaseId("");
+    rechecked(issueIds, undefined, []);
     start("Reading issues and matching JQL", async ({ signal }) => {
       const result = await client.oracle(policy, issueIds);
       signal.throwIfAborted();
       setReport(result);
       if (exportResult) download("queuelab-oracle", result);
-      if (selected && result.status === "JIRA_CONFIRMED") {
+      if (result.status === "JIRA_CONFIRMED") {
         const { referencedLabels } = await import("../../../packages/engine");
         signal.throwIfAborted();
-        const labels = referencedLabels(policy);
-        const issue = result.issues.find(i => representsCase(selected.fields, i.fields, labels));
-        if (issue) {
-          verified(issue.id, result);
-          setCaseId(issue.key);
-        }
+        setCaseId(rechecked(issueIds, result, referencedLabels(policy)) ?? "");
       }
     });
   }
   function plan(single: boolean, swap = false) {
+    setPreview(undefined);
     setProjectKey("");
     start("Checking test project permissions and fields", async ({ signal }) => {
       const next = await client.previewFixtures(policy, single ? selected?.fields : undefined, swap);
@@ -308,8 +321,8 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, ve
             <strong>Selected model case</strong>
             <p>{priorityName(domain, selected.fields.priorityId)} priority · Labels {labelName(selected.fields)}</p>
           </div>
-          {workflowName(domain, selected.fields)
-            ? <p>{workflowName(domain, selected.fields)} · Check an existing issue with these values.</p>
+          {workflowName(domain, selected.fields) || !selected.violations.length || !selected.fields.priorityId || !selected.fields.labels
+            ? <p>Check an existing issue with these values. {workflowName(domain, selected.fields)}</p>
             : <button disabled={!workspace.canCreate} onClick={() => plan(true)}>Preview this case</button>}
         </div>}
         <div className="row between wrap">

@@ -66,7 +66,7 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
       },
     })
       .catch(reason => {
-        if (reason?.name === "AbortError") return;
+        if ((!mode && signal.aborted) || reason?.name === "AbortError") return;
         setError(reason instanceof Error ? reason.message : "The operation could not be completed.");
         window.scrollTo(0, 0);
       })
@@ -105,7 +105,9 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
       if (checkError) setError(checkError);
       else if (initialRun) setRun(initialRun);
       else if (data.mode === "synthetic" || data.policy.revision) {
-        setRun(await client.check(data.policy, options));
+        const result = await client.check(data.policy, options);
+        options.signal.throwIfAborted();
+        setRun(result);
       }
     });
     if (dirty) setConfirmation({ title: "Reload the project?", text: "This discards your unsaved policy changes.", proceed: read });
@@ -133,6 +135,10 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
     start("Reloading the Jira queue and checking the policy", async options => {
       const data = await client.load(current.domain.issueType.id);
       options.signal.throwIfAborted();
+      if (data.policy.sourceFingerprint !== current.sourceFingerprint) {
+        setRun(undefined);
+        setCaseItem(undefined);
+      }
       const queue = data.nativeQueues.find(q => q.id === queueId);
       if (queue?.jql !== jql) {
         throw new Error("The reloaded Jira queue does not exactly match the candidate. Review its saved JQL.");
@@ -151,12 +157,17 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
 
   function check(next: Policy, save = false, exportResult = false) {
     start(save ? "Saving and checking the policy" : exportResult ? "Rechecking and preparing export" : "Checking queue rules", async options => {
-      if (!exportResult) setRun(undefined);
+      setRun(undefined);
+      if (exportResult) options.signal.addEventListener("abort", () => setRun(run), { once: true });
       let current = next;
       let mode = workspace?.mode;
       if (save) {
         const saved = await client.save(next);
-        const refreshed = await client.load(saved.domain.issueType.id);
+        change(saved);
+        setWorkspace(previous => previous && { ...previous, policy: saved });
+        const refreshed = await client.load(saved.domain.issueType.id).catch(reason => {
+          throw new Error("Policy saved, but the project could not be reloaded. " + reason.message);
+        });
         setWorkspace(refreshed);
         mode = refreshed.mode;
         current = refreshed.policy;
@@ -165,8 +176,8 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
         }
       }
       const previousRun = run;
-      if (!exportResult) change(current);
       const result = await client.check(current, options);
+      options.signal.throwIfAborted();
       const linked = exportResult && previousRun ? previousRun.states.filter(item => item.fixtureId) : [];
       if (linked.length) {
         const { referencedLabels } = await import("../../../packages/engine");
@@ -195,7 +206,7 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
         }
         result.witnesses = result.states.filter(item => item.violations.length);
       }
-      if (exportResult) setPolicy(current);
+      if (!exportResult && !save) change(current);
       setRun(result);
       show("Workbench");
       if (exportResult) download("queuelab-check", { mode, policy: current, run: result });
@@ -293,6 +304,16 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
           {workspace && page === "Billing example" ? <Suspense fallback={<p>Checking billing rules…</p>}>
             <BillingExample close={() => show("Workbench")} />
           </Suspense> : workspace && policy ? <>
+            {page === "Workbench" && firstCheck && <section className="panel stack">
+              <div>
+                <h2>Which requests could your team miss?</h2>
+                <p>Billing shows two requests before and after a filter change. See which customer’s request drops off both team lists and try a fix.</p>
+              </div>
+              <div className="row wrap">
+                <button className="primary" onClick={() => show("Billing example")}><FlaskConical />Run billing example</button>
+                <p className="muted">Five sample requests. No setup or changes to Jira.</p>
+              </div>
+            </section>}
             <div className="row between wrap heading">
               <div>
                 <div className="row wrap">
@@ -304,7 +325,7 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
                   {!!drafts && " · " + count(drafts, "queue draft")}</p>
               </div>
               {page === "Workbench" && <div className="row wrap">
-                <button className={firstCheck ? "primary" : ""} onClick={() => show("Billing example")}><FlaskConical />Run billing example</button>
+                {!firstCheck && <button onClick={() => show("Billing example")}><FlaskConical />Run billing example</button>}
                 {run && <button onClick={() => check(policy, false, true)} title="Recheck current access and download JSON">
                   <Download />Export
                 </button>}
@@ -320,10 +341,9 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
               compare={item => show("Compare", item)} verify={item => show("Jira checks", item)}
               remember={item => remember(policy, item)} />
               : <section className="panel stack">
-                <h2>{dirty ? "Check your changes" : "Set up a policy"}</h2>
-                {firstCheck && <p>Try the billing example above to see how a queue can lose both requests and still show two. It uses sample data and leaves your policy unchanged.</p>}
+                <h2>{dirty ? "Check your changes" : "Check your own queues"}</h2>
                 {!synthetic && <p>{count(workspace.nativeQueues.length, "Jira queue")} visible in {policy.domain.project.key}.
-                  Assign business and fallback roles, then choose which requests each queue should include.</p>}
+                  Choose which lists teams work from (business) and which are backups (fallback). Then set the requests each team should see.</p>}
                 <div className="row wrap">
                   <button onClick={() => show("Policy")}>Review policy</button>
                   {!synthetic && <button disabled={policy.domain.priorities.length < 2}
@@ -362,13 +382,25 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
                 show("Compare");
                 setMessage(`Draft for ${issue.key} · ID ${issue.id}. Edit the filter and scan visible issues to check its impact.`);
               }}
-              verified={(issueId, report) => {
-                if (!caseItem || !run || run.sourceFingerprint !== report.sourceFingerprint ||
-                  run.policyFingerprint !== report.policyFingerprint) return;
-                const verified = { ...caseItem, jiraStatus: report.status, fixtureId: issueId };
-                const states = run.states.map(item => item === caseItem ? verified : item);
+              rechecked={(ids, report, labels) => {
+                if (!run || (report && (run.sourceFingerprint !== report.sourceFingerprint ||
+                  run.policyFingerprint !== report.policyFingerprint || run.engineVersion !== report.engineVersion))) return;
+                let key;
+                const states = run.states.map(item => {
+                  const linked = item.fixtureId && ids.includes(item.fixtureId);
+                  if (!linked && item !== caseItem) return item;
+                  const issue = report?.issues.find(i => (item === caseItem || i.id === item.fixtureId) &&
+                    representsCase(item.fields, i.fields, labels));
+                  if (!issue && !linked) return item;
+                  const updated: Witness = { ...item, jiraStatus: issue ? "JIRA_CONFIRMED" : "NOT_CHECKED", fixtureId: issue?.id };
+                  if (item === caseItem) {
+                    key = issue?.key;
+                    setCaseItem(updated);
+                  }
+                  return updated;
+                });
                 setRun({ ...run, states, witnesses: states.filter(item => item.violations.length) });
-                setCaseItem(verified);
+                return key;
               }} />}
           </> : !busy && (bridgeFailed
             ? <button className="primary" onClick={() => window.location.reload()}>Reload QueueLab</button>

@@ -91,6 +91,7 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
     }}>
       <section className="panel stack">
         <h2>Scope</h2>
+        <p className="muted">Scope means the requests you want to check. JQL is the filter language Jira uses to pick them.</p>
         <div className="field-grid">
           <label>Policy name
             <input required value={policy.name} onChange={event => update({ name: event.target.value })} />
@@ -134,7 +135,7 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
             <code>{q.jql || "JQL unavailable"}</code>
           </div>)}
         </details>}
-        <p className="muted">Business queues count toward coverage. Fallback queues keep requests visible. Observers can overlap freely unless you set a restriction.</p>
+        <p className="muted">Choose Business for lists a team works from, Fallback for backup lists and Observer for monitoring. Only Business queues count when checking for missed requests.</p>
         {queues.map((queue, index) => {
           const used = [...targets, ...regressions].some(t => t.queueId === queue.id) || exclusive.some(g => g.includes(queue.id));
           const displayName = queue.name || `Queue ${index + 1}`;
