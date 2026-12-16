@@ -317,6 +317,22 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     expect(storage.size).toBe(0);
   });
 
+  it("suggests only visible keys representing the selected case without saving or confirming them", async () => {
+    const policy = await guided();
+    const base = { projectId: "74", issueTypeId: "6", priorityId: "7" };
+    const fields = { ...base, labels: [], otherLabel: true };
+    const search = vi.spyOn(JiraClient.prototype, "search").mockResolvedValue([
+      { id: "1", key: "HD-1", fields: { ...base, labels: ["VIP"] } },
+      { id: "2", key: "HD-2", fields: { ...base, labels: ["billing"] } },
+      { id: "3", key: "HD-3", fields: { ...base, labels: [] } },
+    ]);
+    expect(await invoke("findCaseIssues", { policy, fields })).toEqual({ checked: 3, keys: ["HD-2"] });
+    expect(search).toHaveBeenCalledWith("74", "6", undefined, [], 100);
+    await expect(invoke("findCaseIssues", { policy, fields: { ...fields, priorityId: "99" } })).rejects.toThrow(/current case/);
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(storage.size).toBe(0);
+  });
+
   it("resolves visible issue keys for the current project and work type only", async () => {
     const read = vi.spyOn(JiraClient.prototype, "issues").mockResolvedValue([
       { id: "85", key: "HD-7", fields: { projectId: "74", issueTypeId: "6" } },

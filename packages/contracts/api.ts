@@ -16,6 +16,7 @@ export type Methods = {
   lookup: (input: { key: string; flow?: boolean; selectIds?: string[] }) => ReportResponse<QueueLookup>;
   resolveIssueKeys: (input: { keys: string[]; issueTypeId: string }) => string[];
   migrationInputs: (input: { policy: Policy; key?: string; requestTypes: boolean; windowDays?: number }) => ReportResponse<MigrationInputs>;
+  findCaseIssues: (input: { policy: Policy; fields: Fields }) => { checked: number; keys: string[] };
   oracle: (input: { policy: Policy; issueIds: string[] }) => ReportResponse<OracleReport>;
   previewFixtures: (input: { policy: Policy; fields?: Fields; swap?: boolean }) => FixturePlan;
   createFixture: (input: { plan: FixturePlan; index: number; confirmedProjectKey: string }) => Fixture;

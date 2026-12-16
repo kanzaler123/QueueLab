@@ -11,6 +11,7 @@ type Props = {
   workspace: Workspace;
   start: StartTask;
   selected?: Witness;
+  backToCase: () => void;
   setFixtures: (records: Fixture[]) => void;
   rechecked: (ids: string[], report: OracleReport | undefined, labels: string[]) => string | undefined;
   draft: (id: string, issue: QueueLookup["issue"]) => void;
@@ -190,9 +191,10 @@ export function IssueLookup({ issueKey, start, draft, domain }: {
   </>;
 }
 
-export function JiraChecks({ policy, workspace, start, selected, setFixtures, rechecked, draft }: Props) {
+export function JiraChecks({ policy, workspace, start, selected, backToCase, setFixtures, rechecked, draft }: Props) {
   const { domain } = policy;
   const [ids, setIds] = useState("");
+  const [matches, setMatches] = useState<Awaited<ReturnType<typeof client.findCaseIssues>>>();
   const [report, setReport] = useState<OracleReport>();
   const [preview, setPreview] = useState<FixturePlan>();
   const [projectKey, setProjectKey] = useState("");
@@ -232,8 +234,19 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
     return items;
   };
 
+  function findIssues() {
+    if (!selected) return;
+    setMatches(undefined);
+    start("Finding visible issues for this case", async ({ signal }) => {
+      const result = await client.findCaseIssues(policy, selected.fields);
+      signal.throwIfAborted();
+      setMatches(result);
+    });
+  }
+
   function runOracle(exportResult = false) {
     setReport(undefined);
+    setMatches(undefined);
     setCaseId("");
     rechecked(refs, undefined, []);
     start("Reading issues and matching JQL", async ({ signal }) => {
@@ -250,6 +263,7 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
         signal.throwIfAborted();
         setCaseId(rechecked(issueIds, result, referencedLabels(policy)) ?? "");
       }
+      if (!exportResult) requestAnimationFrame(() => document.getElementById("jira-result")?.scrollIntoView());
     });
   }
   function plan(single: boolean, swap = false) {
@@ -346,7 +360,28 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
             <p>{priorityName(domain, selected.fields.priorityId)} priority · Labels {labelName(selected.fields)}</p>
             {workflowName(domain, selected.fields) && <p>{workflowName(domain, selected.fields)}</p>}
           </div>
-          {selected.fixtureId && <button onClick={() => { setIds(selected.fixtureId!); setReport(undefined); }}>Use linked issue {selected.fixtureId}</button>}
+          <span className="row wrap end">
+            {selected.fixtureId && <button onClick={() => { setIds(selected.fixtureId!); setReport(undefined); }}>Use linked issue {selected.fixtureId}</button>}
+            <button title="Search up to 100 of the newest visible issues of this work type" onClick={findIssues}><Search />Find matching issues</button>
+          </span>
+        </div>}
+        {matches && <div role="status">
+          {!matches.checked ? <p>No visible {domain.issueType.name} issues found in {domain.project.key}. Check the work type and your project access.</p>
+            : !matches.keys.length ? <p>No match among {count(matches.checked, "recent visible issue")}. Try another case or enter an issue key below.</p>
+            : <>
+              <p>{count(matches.checked, "recent issue")} checked · {count(matches.keys.length, "match", "matches")}. Select issues, then run Jira checks to verify the queues.</p>
+              <div className="row wrap">
+                {matches.keys.slice(0, 5).map(key => <button key={key} className={refs.includes(key) ? "selected-row" : ""}
+                  aria-pressed={refs.includes(key)} disabled={!refs.includes(key) && refs.length >= 50}
+                  onClick={() => {
+                    setIds((refs.includes(key) ? refs.filter(ref => ref !== key) : [...refs, key]).join(", "));
+                    setReport(undefined);
+                  }}>
+                  {refs.includes(key) ? "Remove" : "Add"} {key}
+                </button>)}
+                {matches.keys.length > 5 && <span className="muted">Showing the 5 newest matches</span>}
+              </div>
+            </>}
         </div>}
         <label>Jira issue IDs or keys
           <textarea rows={2} value={ids} placeholder={`${domain.project.key}-12, ${domain.project.key}-19, 10421`}
@@ -361,10 +396,15 @@ export function JiraChecks({ policy, workspace, start, selected, setFixtures, re
           </button>
         </div>
       </section>
-      {report && selected && <Notice tone={caseId ? "info" : "warning"}>{caseId
-        ? `${caseId} confirms this model case. Open Workbench to review it.`
-        : "The selected model case was not confirmed by these issues."}</Notice>}
-      {report && <OracleMatrix report={report} domain={domain} exportReport={() => runOracle(true)} />}
+      {report && <div id="jira-result" className="stack">
+        {selected && <Notice tone={caseId ? "success" : "warning"}>
+          <div className="row between wrap">
+            <p>{caseId ? `${caseId} confirms this model case.` : "The selected model case was not confirmed by these issues."}</p>
+            <button onClick={backToCase}>Back to case</button>
+          </div>
+        </Notice>}
+        <OracleMatrix report={report} domain={domain} exportReport={() => runOracle(true)} />
+      </div>}
       <details className="panel test-setup" onToggle={event => {
         if (!event.currentTarget.open) { setPreview(undefined); setProjectKey(""); }
       }}>

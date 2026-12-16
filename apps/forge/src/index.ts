@@ -4,7 +4,7 @@ import { makeResolver, type Request } from "@forge/resolver";
 import { fingerprint, type MigrationInputs, type Policy, type Workspace } from "../../../packages/contracts";
 import type { Methods } from "../../../packages/contracts/api";
 import { report } from "../../../packages/contracts/run";
-import { check } from "../../../packages/engine";
+import { check, referencedLabels, referencedSelects, representsCase } from "../../../packages/engine";
 import { JiraError } from "../../../packages/jira";
 import { mapConcurrent } from "../../../packages/jira/http";
 import { lookup, reviewScan, scan } from "./impact";
@@ -194,6 +194,18 @@ export const handler = makeResolver<Methods>({
     await fresh();
     return bounded({ requestTypes: types, sample: key ? samples[0] : undefined, samples: batch ? samples : undefined,
       total: batch ? issues.length : undefined, diagnostics, observedAt: new Date().toISOString() });
+  },
+
+  async findCaseIssues({ context, payload: { policy, fields } }) {
+    const { jira, projectId, fresh } = await authorized(context, policy);
+    const key = fingerprint(fields);
+    const selected = check(policy).states.find(item => fingerprint(item.fields) === key);
+    requireInput(selected, "Run the check again and select a current case.");
+    const issues = await jira.search(projectId, policy.domain.issueType.id, undefined, referencedSelects(policy), 100);
+    const labels = referencedLabels(policy);
+    const matches = issues.filter(issue => representsCase(selected.fields, issue.fields, labels));
+    await fresh();
+    return { checked: issues.length, keys: matches.map(issue => issue.key) };
   },
 
   async oracle({ context, payload: { policy, issueIds } }) {

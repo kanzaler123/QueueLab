@@ -236,6 +236,15 @@ describe("Jira caller and scope", () => {
     expect(calls[4].body).toMatchObject({ jql: 'project = 37 AND issuetype = 3 AND created >= "-7d" ORDER BY key ASC' });
   });
 
+  it("bounds the recent issue picker across short pages without changing full scans", async () => {
+    const { client, calls } = scripted({ issues: [issue("17")], isLast: false, nextPageToken: "next" },
+      { issues: [issue("14")], isLast: false, nextPageToken: "older" });
+    expect((await client.search("37", "3", undefined, [], 2)).map(i => i.id)).toEqual(["17", "14"]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0].body).toMatchObject({ jql: "project = 37 AND issuetype = 3 ORDER BY created DESC, key DESC", maxResults: 2 });
+    expect(calls[1].body).toMatchObject({ maxResults: 1, nextPageToken: "next" });
+  });
+
   it("scopes enhanced search, follows every token and rejects truncation and injection", async () => {
     const first = { issues: [issue("12")], isLast: false, nextPageToken: "t2" };
     const last = { issues: [issue("13")], isLast: true };

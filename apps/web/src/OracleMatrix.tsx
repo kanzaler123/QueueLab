@@ -12,15 +12,30 @@ export function OracleMatrix({ report, domain, exportReport }: {
   domain: Domain;
   exportReport: () => void;
 }) {
+  const { groups, affected } = useMemo(() => {
+    const queues = report.rows.filter(line => line.queue);
+    const all = [...queues, ...report.rows.filter(line => !line.queue)];
+    const byId = new Map(report.issues.map(issue => [issue.id, issue]));
+    const affected = new Set<OracleReport["issues"][number]>();
+    const review = all.filter(line => {
+      const problems = line.cells.filter(c => line.errors.length || c.local === "unknown" || c.jira === "unknown" || c.local !== c.jira);
+      for (const cell of problems) affected.add(byId.get(cell.issueId)!);
+      return problems.length > 0;
+    });
+    return { groups: { Queues: queues, "Needs review": review, "All queries": all }, affected: [...affected] };
+  }, [report]);
+  const [view, setView] = useState<keyof typeof groups>(groups["Needs review"].length ? "Needs review"
+    : groups.Queues.length ? "Queues" : "All queries");
   const [selected, setSelected] = useState({ row: 0, column: 0 });
-  const rows = useMemo(() => [...report.rows.filter(line => line.queue), ...report.rows.filter(line => !line.queue)], [report.rows]);
+  const rows = groups[view];
+  const issues = view === "Needs review" ? affected : report.issues;
   const cellMaps = useMemo(() =>
     rows.map(line => new Map(line.cells.map(c => [c.issueId, c]))),
   [rows]);
-  const safeRow = Math.min(selected.row, Math.max(0, report.rows.length - 1));
-  const safeColumn = Math.min(selected.column, Math.max(0, report.issues.length - 1));
+  const safeRow = Math.min(selected.row, Math.max(0, rows.length - 1));
+  const safeColumn = Math.min(selected.column, Math.max(0, issues.length - 1));
   const row = rows[safeRow];
-  const issue = report.issues[safeColumn];
+  const issue = issues[safeColumn];
   const cell = issue ? cellMaps[safeRow]?.get(issue.id) : undefined;
 
   return (
@@ -37,15 +52,21 @@ export function OracleMatrix({ report, domain, exportReport }: {
       <p className="muted">Observed {report.observedAt}. These results apply only to the issues read back for your account.</p>
       {report.diagnostics.map((message, i) => <Notice key={i} tone="warning">{message}</Notice>)}
       {report.rows.flatMap((line, i) => line.errors.map((error, j) => <Notice key={`${i}-${j}`} tone="danger">{line.name} · {error}</Notice>))}
+      <div className="segmented wrap" role="group" aria-label="Show queries">
+        {(Object.keys(groups) as (keyof typeof groups)[]).map(name => <button key={name} aria-pressed={view === name}
+          disabled={!groups[name].length} onClick={() => { setView(name); setSelected({ row: 0, column: 0 }); }}>
+          {name} {groups[name].length}
+        </button>)}
+      </div>
       <div className="scroll oracle">
         <table aria-label="Local model and Jira query comparison">
           <thead><tr>
             <th scope="col">Query</th>
-            {report.issues.map(issue => <th scope="col" key={issue.id}>{issue.key}</th>)}
+            {issues.map(issue => <th scope="col" key={issue.id}>{issue.key}</th>)}
           </tr></thead>
           <tbody>{rows.map((line, i) => <tr key={i}>
             <th scope="row">{line.name} {line.queue && <Badge>{line.queue.kind === "native" ? "Jira" : "Draft"}</Badge>}</th>
-            {report.issues.map((item, j) => {
+            {issues.map((item, j) => {
               const data = cellMaps[i]?.get(item.id);
               const unknown = !data || line.errors.length || data.local === "unknown" || data.jira === "unknown";
               const mismatch = data?.local !== data?.jira;
@@ -67,7 +88,7 @@ export function OracleMatrix({ report, domain, exportReport }: {
         <h3>{row.name} · {issue.key} {row.queue && <Badge>{row.queue.kind === "native" ? "Jira" : "Draft"} · {queueRoles[row.queue.role]}</Badge>}</h3>
         <code>{row.jql}</code>
         <p>{priorityName(domain, issue.fields.priorityId)} priority · Labels {labelName(issue.fields)}</p>
-        <p>{workflowName(domain, issue.fields)}</p>
+        {workflowName(domain, issue.fields) && <p>{workflowName(domain, issue.fields)}</p>}
         <p>Model · {answer(cell?.local ?? "unknown")} &nbsp; Jira · {answer(cell?.jira ?? "unknown")}</p>
         {cell?.reasons.map((reason, i) => <p key={i}>{reason}</p>)}
       </div>}

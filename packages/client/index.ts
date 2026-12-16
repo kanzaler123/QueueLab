@@ -60,6 +60,7 @@ export async function resolveIssueKeys(refs: string[], issueTypeId: string) {
 }
 export const migrationInputs = async (policy: Policy, requestTypes: boolean, key?: string, windowDays?: number) =>
   unpack(await (await bridge())("migrationInputs", { policy, requestTypes, key, windowDays }));
+export const findCaseIssues = async (policy: Policy, fields: Fields) => (await bridge())("findCaseIssues", { policy, fields });
 export const oracle = async (policy: Policy, issueIds: string[]) => unpack(await (await bridge())("oracle", { policy, issueIds }));
 export const previewFixtures = async (policy: Policy, fields?: Fields, swap?: boolean) => (await bridge())("previewFixtures", { policy, fields, swap });
 export const createFixture = async (plan: FixturePlan, index: number, confirmedProjectKey: string) =>

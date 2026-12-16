@@ -389,6 +389,8 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
               </div></Notice>}
             {run && <Activity mode={page === "Workbench" ? "visible" : "hidden"}>
               <Workbench key={run.runId} policy={policy} run={run} synthetic={synthetic} caseItem={caseItem} select={setCaseItem}
+              excludeObserver={simplePolicy && !hasComparison ? id =>
+                check({ ...policy, queues: policy.queues.filter(q => q.id !== id) }) : undefined}
               compare={item => show("Compare", item)} verify={item => {
                 show("Jira checks", item);
                 requestAnimationFrame(() => {
@@ -454,6 +456,10 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
             : <button className="primary" onClick={() => load()}>Retry connection</button>)}
           {workspace && policy && visited["Jira checks"] && <Activity mode={page === "Jira checks" ? "visible" : "hidden"}>
             <JiraChecks key={policyKey + (caseItem ? fingerprint(caseItem.fields) : "")} policy={policy} workspace={workspace} start={start} selected={caseItem}
+              backToCase={() => {
+                show("Workbench");
+                requestAnimationFrame(() => document.getElementById("case-details")?.scrollIntoView({ block: "nearest" }));
+              }}
               setFixtures={updateFixtures}
               draft={(id, issue) => {
                 const type = workspace.issueTypes.find(t => t.id === issue.fields.issueTypeId);

@@ -4,7 +4,7 @@ import {
   CircleX, FlaskConical, GitCompareArrows, Grid2x2, Minus, ShieldAlert, X,
 } from "lucide-react";
 import type { CheckRun, Policy, Witness } from "../../../packages/contracts";
-import { Badge, CopyButton, JiraBadge, Notice, labelName, priorityName, queueRoles, workflowName } from "./ui";
+import { Badge, CopyButton, JiraBadge, Notice, count, labelName, priorityName, queueRoles, workflowName } from "./ui";
 
 type Props = {
   policy: Policy;
@@ -14,6 +14,7 @@ type Props = {
   synthetic: boolean;
   compare: (item: Witness) => void;
   verify: (item: Witness) => void;
+  excludeObserver?: (id: string) => void;
   remember: (item: Witness) => void;
 };
 
@@ -32,6 +33,7 @@ function verdict(item: Witness, complete: boolean) {
 function Summary({ run, synthetic, noIssues }: Pick<Props, "run" | "synthetic"> & { noIssues: boolean }) {
   const { model, history, witnesses, states } = run;
   const failing = witnesses.length;
+  const verified = states.filter(item => item.fixtureId && item.jiraStatus === "JIRA_CONFIRMED").length;
   const complete = model.complete && model.status !== "UNKNOWN" && run.validity === "CURRENT";
   const historyComplete = history.status === "COMPLETE_FOR_SCOPE" && run.validity === "CURRENT";
   const onlyCoverage = failing > 0 && witnesses.every(w => w.violations.every(v => v.kind === "coverage"));
@@ -56,6 +58,7 @@ function Summary({ run, synthetic, noIssues }: Pick<Props, "run" | "synthetic"> 
         <div>
           <h2>{title}</h2>
           <p className="muted">{complete ? `${states.length - failing} of ${states.length} in-scope cases passed the model check.`
+            : !failing && states.length ? `Results for ${count(states.length, "in-scope case")} are still unknown.`
             : `${model.exploredStates} states checked so far. ${failing} known failures.`}</p>
           {complete && states.length > 0 && <meter className="coverage-meter" aria-label="Passing model cases"
             min={0} max={states.length} value={states.length - failing} />}
@@ -71,7 +74,9 @@ function Summary({ run, synthetic, noIssues }: Pick<Props, "run" | "synthetic"> 
       </div>}
       <div className="summary-detail">
         <span className="muted">Jira verification</span>
-        <div>{noIssues ? <Badge>No issues selected</Badge> : synthetic ? <Badge>Not run</Badge> : <JiraBadge status={run.jiraStatus} />}</div>
+        {!noIssues && <div>{synthetic ? <Badge>Not run</Badge> : <JiraBadge status={run.jiraStatus} />}</div>}
+        {noIssues && !verified && <Badge>No issues selected</Badge>}
+        {!!verified && <Badge tone="success">{verified} of {states.length} cases verified</Badge>}
       </div>
     </section>
   );
@@ -249,7 +254,7 @@ function CaseDetail({ selected, policy, synthetic, compare, verify, remember }: 
         <div><span className="muted">Labels</span><strong>{labelName(selected.fields)}</strong></div>
       </div>
       {workflowName(policy.domain, selected.fields) && <p>{workflowName(policy.domain, selected.fields)}</p>}
-      {selected.fixtureId && <p>Test issue ID · {selected.fixtureId}</p>}
+      {selected.fixtureId && <p>Linked issue ID · {selected.fixtureId}</p>}
       {(selected.violations.length > 0 || selected.fallbackOnly) &&
         <Notice tone={selected.violations.length ? "danger" : "info"}>
           {selected.fallbackOnly && <><strong>Backup only</strong><p>This request appears in a backup list but misses every team’s working queue.</p></>}
@@ -296,6 +301,8 @@ export function Workbench(props: Props) {
   const diagnostics = props.synthetic ? [] : run.diagnostics.filter(message =>
     !noIssues || message !== "No real regression issues selected. Membership has not been verified.");
   const warnings = [...model.unsupported, ...diagnostics];
+  const uncertainObservers = props.excludeObserver && model.unsupported.length ? policy.queues.filter(q =>
+    q.role === "observer" && states.some(item => item.matches[q.id]?.match === "unknown")) : [];
   return (
     <div className="stack">
       <Summary {...props} noIssues={noIssues} />
@@ -304,6 +311,14 @@ export function Workbench(props: Props) {
       {run.jiraStatus === "PENDING_INDEX" && <Notice tone="warning">Jira is still indexing the issues. Check again when results stabilize.</Notice>}
       {warnings.length > 0 && <Notice tone="warning">
         {warnings.map((message, index) => <p key={index}>{message}</p>)}
+        {!!uncertainObservers.length && <>
+          <p>Observe-only queues can still make the result incomplete. Exclude a queue from this draft only if you don’t need to check it. Jira won’t change.</p>
+          <div className="row wrap">
+            {uncertainObservers.map(q => <button key={q.id} onClick={() => props.excludeObserver?.(q.id)}>
+              Exclude {q.name} & recheck
+            </button>)}
+          </div>
+        </>}
       </Notice>}
       {history.expectationFailures.map((message, index) => <Notice key={index} tone="danger">{message}</Notice>)}
       {states.length ? <Matrix {...props} />

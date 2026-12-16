@@ -412,18 +412,20 @@ export class JiraClient extends JiraHttp {
     return found;
   }
 
-  async search(projectId: string, issueTypeId: string, createdWithinDays?: number, selects: SelectField[] = []): Promise<Issue[]> {
+  async search(projectId: string, issueTypeId: string, createdWithinDays?: number, selects: SelectField[] = [], recentLimit?: number): Promise<Issue[]> {
     valid(numeric(projectId) && numeric(issueTypeId), "Project and issue type IDs are required.");
     valid(createdWithinDays === undefined || (Number.isSafeInteger(createdWithinDays) && createdWithinDays > 0),
       "Choose a positive number of days.");
     const window = createdWithinDays ? ` AND created >= "-${createdWithinDays}d"` : "";
-    const jql = `project = ${projectId} AND issuetype = ${issueTypeId}${window} ORDER BY key ASC`;
+    const order = recentLimit ? "created DESC, key DESC" : "key ASC";
+    const jql = `project = ${projectId} AND issuetype = ${issueTypeId}${window} ORDER BY ${order}`;
     const found = new Map<string, Issue & { updated?: string }>();
     const seen = new Set<string>();
     let nextPageToken: string | undefined;
     for (;;) {
       const page = await this.request<{ issues: RawIssue[]; isLast: boolean; nextPageToken?: string; warnings?: unknown[]; warningMessages?: string[] }>(
-        route`/rest/api/3/search/jql`, { jql, fields: [...issueFields, "updated", ...selects.map(f => `customfield_${f.id}`)], maxResults: 100, nextPageToken },
+        route`/rest/api/3/search/jql`, { jql, fields: [...issueFields, "updated", ...selects.map(f => `customfield_${f.id}`)],
+          maxResults: recentLimit ? Math.min(100, recentLimit - found.size) : 100, nextPageToken },
       );
       complete(Array.isArray(page.issues) && typeof page.isLast === "boolean");
       complete(page.warnings === undefined || (Array.isArray(page.warnings) && page.warnings.length === 0));
@@ -433,6 +435,7 @@ export class JiraClient extends JiraHttp {
         complete(issue.fields.issueTypeId === issueTypeId && !found.has(issue.id));
         found.set(issue.id, { ...issue, updated: raw.fields.updated });
       }
+      if (recentLimit && found.size >= recentLimit) return [...found.values()].slice(0, recentLimit);
       if (page.isLast) {
         complete(!page.nextPageToken);
         return [...found.values()];

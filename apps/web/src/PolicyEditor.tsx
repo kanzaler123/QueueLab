@@ -160,10 +160,20 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
   const editQueue = (id: string, values: Partial<Queue>) =>
     update({ queues: queues.map(queue => queue.id === id ? { ...queue, ...values } : queue) });
   const native = workspace.nativeQueues.filter(q => !queues.some(existing => existing.id === q.id));
-  const invalid = policy.coverage && !teams ? "Choose at least one team queue."
-    : policy.requireFallback && !queues.some(q => q.role === "fallback") ? "Choose a backup queue."
-    : exclusive.some(group => group.length < 2) ? "Select at least two queues in each exclusive group."
-    : !queues.length ? "Add at least one queue to check." : "";
+  const incompleteGroup = exclusive.findIndex(group => group.length < 2);
+  const invalid = !queues.length ? { message: "Add at least one queue to check.", field: "#queues button" }
+    : policy.coverage && !teams ? { message: "Choose at least one team queue.", field: "#queues .queue-edit select" }
+    : policy.requireFallback && !queues.some(q => q.role === "fallback") ? { message: "Choose a backup queue.", field: "#queues .queue-edit select" }
+    : incompleteGroup >= 0 ? { message: `Select at least two queues in group ${incompleteGroup + 1}.`, field: `#exclusive-${incompleteGroup} input` }
+    : undefined;
+
+  function focusField(selector: string, index = 0) {
+    requestAnimationFrame(() => {
+      const field = document.querySelectorAll<HTMLElement>(selector)[index];
+      field?.focus({ preventScroll: true });
+      field?.scrollIntoView({ block: "center" });
+    });
+  }
 
   return (
     <form className="stack" onSubmit={event => {
@@ -207,9 +217,12 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
       <section className="panel stack" id="queues">
         <div className="row between wrap">
           <h2>Which queues do teams work from?</h2>
-          <button type="button" onClick={() => update({ queues: [...queues, {
-            id: "draft-" + crypto.randomUUID(), name: "", kind: "draft", role: "business", jql: "",
-          }] })}><Plus />Add draft</button>
+          <button type="button" onClick={() => {
+            update({ queues: [...queues, {
+              id: "draft-" + crypto.randomUUID(), name: "", kind: "draft", role: "business", jql: "",
+            }] });
+            focusField("#queues .queue-edit:last-child input");
+          }}><Plus />Add draft</button>
         </div>
         {workspace.mode === "jira" && <details>
           <summary>Import Jira queues ({native.length} available)</summary>
@@ -262,10 +275,14 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
           onChange={event => update({ requireFallback: event.target.checked })} />Each request must also reach a backup queue</label>
         <div className="row between wrap">
           <h3>Exclusive groups</h3>
-          <button type="button" onClick={() => update({ exclusive: [...exclusive, []] })}><Plus />Add group</button>
+          <button type="button" onClick={() => {
+            update({ exclusive: [...exclusive, []] });
+            focusField(`#exclusive-${exclusive.length} input`);
+          }}><Plus />Add group</button>
         </div>
         <p className="muted">Overlap is allowed by default. A request can match at most one queue in each group.</p>
-        {exclusive.map((group, i) => <div key={i} className="row wrap queue-edit">
+        {exclusive.map((group, i) => <div key={i} className="row wrap queue-edit" id={`exclusive-${i}`}>
+          <strong className={group.length < 2 ? "uncertain" : ""}>Group {i + 1} · {group.length} selected</strong>
           {queues.map(q => <label className="check" key={q.id}>
             <input type="checkbox" checked={group.includes(q.id)}
               onChange={event => update({ exclusive: exclusive.map((g, j) => j !== i ? g :
@@ -279,7 +296,10 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
         {note && <Notice tone="info">{note}</Notice>}
         <div className="row between wrap">
           <h2>Membership expectations</h2>
-          <button type="button" onClick={() => update({ targets: [...targets, { when: "", queueId: "", expected: true }] })}>
+          <button type="button" onClick={() => {
+            update({ targets: [...targets, { when: "", queueId: "", expected: true }] });
+            focusField("#expectations input.code", targets.length);
+          }}>
             <Plus />Add expectation
           </button>
         </div>
@@ -296,7 +316,10 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
         </div>)}
         <div className="row between wrap">
           <h3>Regression issues</h3>
-          <button type="button" onClick={() => update({ regressions: [...regressions, { issueId: "", queueId: "", expected: true }] })}>
+          <button type="button" onClick={() => {
+            update({ regressions: [...regressions, { issueId: "", queueId: "", expected: true }] });
+            focusField("#expectations > div:last-child input");
+          }}>
             <Plus />Add issue
           </button>
         </div>
@@ -313,7 +336,8 @@ export function PolicyEditor({ workspace, policy, change, submit, loadType, disc
       </section>
       {!workspace.canEdit && <Notice tone="info">Only project administrators can save shared policies.</Notice>}
       <div className="row wrap end panel policy-actions">
-        <span className={`grow ${invalid ? "uncertain" : "muted"}`}>{invalid || `${count(teams, "team queue")} · ${queues.length} total · ${count(regressions.length, "issue expectation")}`}</span>
+        <span className={`grow ${invalid ? "uncertain" : "muted"}`}>{invalid?.message || `${count(teams, "team queue")} · ${queues.length} total · ${count(regressions.length, "issue expectation")}`}</span>
+        {invalid && <button type="button" onClick={() => focusField(invalid.field)}>Show me where</button>}
         {dirty && <button type="button" className="subtle" onClick={discard}>Discard edits</button>}
         <button disabled={!!invalid} className={workspace.canEdit ? "" : "primary"} type="submit">
           <Play />Check without saving
