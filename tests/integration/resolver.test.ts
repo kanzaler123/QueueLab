@@ -742,4 +742,13 @@ describe("Forge resolver with scripted Jira and in-memory KVS", () => {
     expect(await compareCandidate(input, context)).toMatchObject({ validity: "STALE", safe: false });
     expect(JiraClient.prototype.parse).toHaveBeenCalledTimes(1);
   });
+
+  it("reports Browse Projects denial even when issue types resolve empty first", async () => {
+    vi.mocked(JiraClient.prototype.permissions).mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 15));
+      return { browse: false, create: false, delete: false, admin: false };
+    });
+    vi.mocked(JiraClient.prototype.issueTypes).mockResolvedValue([]);
+    await expect(invoke("load", {})).rejects.toThrow(/Browse Projects permission required/);
+  });
 });

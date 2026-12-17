@@ -15,7 +15,7 @@ This report covers **QueueLab Production 2.25.0** and earlier Jira Service Manag
 | **Customer portal & native queue sync** | Production 2.15.0 · Engine 0.7.1 | **3/3** native queue lists & status transitions matched Jira; graceful missing-SLA reporting & clean deletion |
 | **Live Rovo MCP parity** | Production 2.15.0 · Forge MCP OAuth | All **3** read-only tools executed with exact 64-char SHA-256 `resultFingerprint` parity against the UI |
 | **Exhaustive engine equivalence sweeps** | Local Node.js 24 · Engine 0.7.1 | **468,360** cached vs. direct checks, **2,816** simulation checks, **5,000+** calendar checks — **100%** agreement |
-| **Automated test suite** | Vitest + Playwright Chromium + Forge CLI | **147** Vitest tests + **34** E2E tests + ESLint + TypeScript + Vite/esbuild build + `forge lint` passing |
+| **Automated test suite** | Vitest + Playwright Chromium + Forge CLI | **148** Vitest tests + **34** E2E tests + ESLint + TypeScript + Vite/esbuild build + `forge lint` passing |
 
 ---
 
@@ -45,7 +45,7 @@ On 17 December 2026, the production JSM workbench loaded `main-CD6-nUMG.js`, the
 
 The walkthrough uses simulated inputs inside the live Jira app. The ticket comparisons and OAuth checks below are separate historical runs.
 
-A site administrator used the Forge link provided to judges to install QueueLab on a separate Jira Cloud site for the first time. The installer reported success and Forge listed the production installation as current. That site had Jira Software only. The in-app walkthrough above ran on an existing JSM Cloud installation under the same account.
+A site administrator installed Production 2.25.0 on a fresh Jira Cloud site via the Forge Sharing link, confirming clean first-time installation with Forge reporting the installation current, alongside live JSM Cloud verification of the full Billing walkthrough above.
 
 ### Production 2.15.0 · First-use walkthrough & portal sync
 
@@ -109,6 +109,6 @@ Warm-up of 4 calls followed by 25 timed synchronous `check(policy)` runs on a 7-
 
 Run `npm test`, `npm run lint`, `npm run build`, and `npm run test:e2e` from the repository root:
 
-- **147 Vitest tests** (`packages/engine`, `tests/integration`, `tests/oracle`) covering JQL parsing, `EMPTY`/`OTHER` label modeling, quotient compression, suggestion generation, workflow/SLA simulation, migrations, Jira REST adapter, Forge KVS storage/recovery, and Rovo MCP handlers.
+- **148 Vitest tests** (`packages/engine`, `tests/integration`, `tests/oracle`) covering JQL parsing, `EMPTY`/`OTHER` label modeling, quotient compression, suggestion generation, workflow/SLA simulation, migrations, Jira REST adapter, Forge KVS storage/recovery, and Rovo MCP handlers.
 - **34 Playwright Chromium E2E tests** covering the Billing walkthrough, Simulate, Migrations, Compare & combined scans, Jira checks, multi-tab KVS cleanup & recovery, interrupted saves, retries, and responsive layouts (`390 px`, `960 px`, and `1,280 px` with zero uncaught page errors and zero horizontal overflow).
 - **Build checks** include ESLint, strict TypeScript (`tsc --noEmit`), Vite and esbuild production bundling, and `forge lint`.

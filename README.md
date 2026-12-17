@@ -30,8 +30,8 @@ QueueLab previews which requests would leave a team queue, suggests candidate fi
 
 ## Key Capabilities
 
-- **One-Click Billing Walkthrough (`Workbench → Run billing example`)** — Experience the core problem and solution in 60 seconds inside any JSM project (even an empty one) with zero setup, then click **Back to workbench** to run the full live verification engine against your project's real queues and Jira issues.
-- **Deterministic Bounded Verification Engine (`Policy` & `Compare`)** — Exhaustively evaluates JQL filter combinations up to 2,048 states in milliseconds using a TypeScript engine with lossless quotient compression and explicit `EMPTY` + `OTHER` label modeling. Automatically catches unseen labels (such as `refund`) that sample tests miss, generates guarded **Suggest JQL** repairs, and scans live visible Jira issues without requiring issue IDs.
+- **One-Click Billing Walkthrough (`Workbench → Run billing example`)** — Experience the core problem and solution in 60 seconds inside any JSM project (even an empty one) with zero setup. Step through all five rules, customize filters directly via **Edit & compare** and **Try suggested fix**, or switch straight into your live project via **Try in `<PROJECT>`** / **Back to workbench**.
+- **Deterministic Bounded Verification Engine (`Policy` & `Compare`)** — Exhaustively evaluates JQL filter combinations up to 2,048 states in milliseconds using a TypeScript engine with lossless quotient compression and explicit `EMPTY` + `Unlisted` (`OTHER`) label modeling. Automatically catches unseen labels (such as `refund`) that sample tests miss, generates guarded **Suggest a fix** repairs, finds live Jira examples matching a failing case, and scans visible Jira issues without requiring issue IDs.
 - **Cross-Configuration Workflow & SLA Simulation (`Simulate`)** — Replay how **Automation rules + Workflow transitions + SLA pause/resume clocks + Business-hours calendars (`Asia/Singapore`, `UTC`, holidays) + Queue JQL** interact together. Isolate combinational failures (where neither Change A nor Change B drops tickets alone, only A + B together), compare repair trade-offs side by side, detect broken recovery transitions, and spot SLA overdue regressions even when queue coverage holds.
 - **Request Type & Field Migration Previews (`Migrations`)** — Preview duplicating or renaming a request type across direct, `requestTypesInGroup()`, and work-type filters, and separate historical stored single-select option IDs from future default and disabled-option behavior.
 - **Live Jira Cloud Verification & Managed Cleanup (`Jira checks`)** — Look up any visible issue, compare QueueLab predictions directly against Jira JQL matches and native JSM queue lists, pin real regression expectations, and safely manage opt-in test batches with strict identity-guarded cleanup.
@@ -77,7 +77,7 @@ QueueLab runs on Atlassian Forge production (**v2.25.0**, engine **0.7.1**). The
 | **Live Billing 5-rule progression** (Production 2.14.0) | Reproduced the `2 → 2` member swap; final guarded rule passed **40/40** modeled cases (**0** out-of-scope changes), **5/5** live expectations, and **530 / 530** Jira query checks |
 | **Four-queue ownership verification** (70 queries × 20 issues) | **1,400 / 1,400** Jira query checks matched while flagging **4/4** VIP tickets misrouted into the wrong team queue |
 | **Rovo MCP end-to-end verification** (Production 2.15.0) | All **3** read-only Rovo MCP tools executed via OAuth with exact 64-character SHA-256 `resultFingerprint` parity against the UI |
-| **Automated test suite** | **147 Vitest tests** + **34 Playwright Chromium E2E tests** + ESLint + TypeScript + `forge lint` |
+| **Automated test suite** | **148 Vitest tests** + **34 Playwright Chromium E2E tests** + ESLint + TypeScript + `forge lint` |
 
 Full details and reproducible procedures are documented in [Validation & Benchmarks](docs/VALIDATION.md), [Judge Guide](docs/JUDGE_GUIDE.md), [Engine Semantics](docs/SEMANTICS.md), and [Architecture Decisions](docs/DECISIONS.md).
 
@@ -99,7 +99,7 @@ Full details and reproducible procedures are documented in [Validation & Benchma
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Start the local offline synthetic preview with Vite |
-| `npm test` | Run all 147 Vitest engine, flow, Jira adapter, Forge resolver, and oracle tests |
+| `npm test` | Run all 148 Vitest engine, flow, Jira adapter, Forge resolver, and oracle tests |
 | `npm run lint` | Lint all apps, packages, and tests with ESLint |
 | `npx playwright install chromium` | Install Chromium for browser E2E tests if needed |
 | `npm run test:e2e` | Run all 34 Playwright E2E scenarios across desktop and mobile viewports |

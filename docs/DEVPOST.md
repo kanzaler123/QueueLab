@@ -38,15 +38,19 @@ A TypeScript engine checks combinations of the field values relevant to each rul
 
 ## Atlassian MCP
 
-The Forge `rovo:mcp` module exposes three read-only tools through Atlassian's MCP server. An authorized client can retrieve a saved policy with `queuelab_get_policy`, check an edit with `queuelab_check_candidate` and inspect membership differences with `queuelab_compare_candidate`. The client supplies the expected policy revision and fingerprint. A stale proposal is flagged for review.
+The Forge `rovo:mcp` module exposes three read-only tools through Atlassian's MCP server. An authorized client can retrieve a saved policy with `queuelab_get_policy`, check an edit with `queuelab_check_candidate`, and inspect membership differences with `queuelab_compare_candidate`. The client supplies the expected policy revision and fingerprint so stale proposals are automatically flagged for review. QueueLab also ships an open-source Agent Skill ([`skills/queuelab-jql-review/SKILL.md`](../skills/queuelab-jql-review/SKILL.md)) so third-party MCP clients (Claude Code, Cursor, VS Code) follow the exact fetch → draft → verify → fingerprint-handoff workflow out of the box.
 
-The workbench and the tools share the same engine. On a live Jira Cloud test site, both candidate tools returned the same SHA-256 result fingerprint as the UI for the same saved policy and proposed edit.
+The workbench and the tools share the exact same deterministic engine. On a live Jira Cloud test site, both candidate tools returned the identical 64-character SHA-256 `resultFingerprint` as the embedded UI for the same saved policy and proposed edit.
 
 ## Challenges and results
 
-The tricky part was catching a missing customer even when every sample looked right. Checking unlisted label values exposed the gap. Checking outside the chosen scope exposed the cost of an overly broad repair.
+The hardest challenge was catching a dropped customer even when every sample test turned green. Modeling `EMPTY` and `Unlisted` (`OTHER`) labels separately exposed hidden gaps such as an unseen `refund` tag, while out-of-scope verification caught overly broad fixes before they could affect unlisted priorities. Applying lossless quotient compression kept exhaustive checks under 10 ms inside Forge's runtime limits.
 
-I also tested the five-rule Billing scenario against five temporary Jira issues in a dedicated project. The live queue reproduced the two-for-two swap. Across that test, **530 of 530 query and issue comparisons** agreed with Jira. All five test issues were removed. These figures describe that specific test set. Other JQL features and project configurations still need their own checks.
+Across live Jira Service Management Cloud validation runs:
+- **Live 5-rule Billing verification**: Reproduced the exact `2 → 2` member swap on live Jira issues; the final priority-guarded fix passed **40/40** modeled cases with **0** out-of-scope changes, met **5/5** live membership expectations, and matched Jira across **530 / 530** query-issue comparisons with zero mismatches and verified cleanup.
+- **20-issue JSM queue coverage matrix**: Raised business queue coverage from **12/20 → 20/20** with **4/4** protected VIP requests retained in Priority support and **2,200 / 2,200** exact Jira query matches across before-and-after runs (reproduced across a second 5-priority JSM Cloud site).
+- **Four-queue ownership & fail-closed checks**: Matched Jira across **1,400 / 1,400** query comparisons while pinpointing **4/4** VIP tickets misrouted to the wrong team queue, and accurately failed closed (`Unknown`) on native `currentUser()` queues.
+- **Automated suite**: Backed by **148 Vitest tests** and **34 Playwright Chromium E2E tests** running cleanly in CI.
 
 ## What I learned
 

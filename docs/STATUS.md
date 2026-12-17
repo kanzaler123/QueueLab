@@ -18,7 +18,7 @@ QueueLab is deployed and running live on Atlassian Forge for Jira Service Manage
 | **Request Type & Field Migrations (`Migrations`)** | Shipped | Direct, `requestTypesInGroup()`, and work-type impact analysis; separation of stored single-select option IDs vs. future default/disabled options |
 | **Live Jira Verification & Cleanup** | Shipped | Live issue lookup, JSM native queue comparison, 20-issue matrix & 5-issue Billing verification, Forge KVS versioned policies, and strict identity-guarded multi-tab cleanup |
 | **Rovo MCP Integration (`rovo:mcp`)** | Shipped | Three read-only Forge actions (`queuelab_get_policy`, `queuelab_check_candidate`, `queuelab_compare_candidate`) with bit-for-bit 64-char SHA-256 `resultFingerprint` parity against the UI, plus [`skills/queuelab-jql-review/SKILL.md`](../skills/queuelab-jql-review/SKILL.md) for third-party MCP agents |
-| **Submission & Quality Suite** | Shipped | 147 Vitest tests, 34 Playwright E2E tests, [Devpost Entry](DEVPOST.md), [Judge Guide](JUDGE_GUIDE.md), [Demo Script](DEMO_SCRIPT.md), and [Validation Report](VALIDATION.md) |
+| **Submission & Quality Suite** | Shipped | 148 Vitest tests, 34 Playwright E2E tests, MIT License, [Devpost Entry](DEVPOST.md), [Judge Guide](JUDGE_GUIDE.md), [Demo Script](DEMO_SCRIPT.md), and [Validation Report](VALIDATION.md) |
 
 ---
 

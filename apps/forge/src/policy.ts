@@ -83,9 +83,12 @@ export async function readContext(jira: JiraClient, store: Storage, projectId: s
     return undefined;
   });
   const access = jira.permissions(projectId);
-  const selection = jira.issueTypes(projectId).then(types => {
+  const selection = jira.issueTypes(projectId).then(async types => {
     const selected = issueTypeId === undefined ? types[0] : types.find(t => t.id === issueTypeId);
-    requireInput(selected, "Select an issue type available in this project.");
+    if (!selected) {
+      if (!(await access).browse) throw new JiraError("DENIED", "Browse Projects permission required.");
+      throw new Error("Select an issue type available in this project.");
+    }
     const { statuses = [], ...issueType } = selected;
     return { issueType, statuses, issueTypes: types.map(({ id, name }) => ({ id, name })) };
   });
