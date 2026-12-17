@@ -2,6 +2,8 @@
 
 **Catch silently dropped Jira Service Management tickets before you save a single queue filter.**
 
+**[Watch the QueueLab demo on YouTube (2:53)](https://youtu.be/ORG-eGWtiLc)**
+
 A Jira queue can keep the exact same ticket count—**2 before, 2 after**—and still make a customer's urgent **"Charged twice"** request vanish from every support team's daily list.
 
 **QueueLab** is a native **Atlassian Forge** app for **Jira Service Management Cloud** built for [Codegeist 2026](https://codegeist2026.devpost.com/) (*"Build with context. Ship with confidence."*) in the **Apps for Business Teams** category and targeting the **Best App with Atlassian MCP** bonus track. Living directly inside your JSM **Queues** sidebar, it gives support teams full cross-queue, workflow, SLA, and migration context so they can ship every filter change with confidence—combining deterministic JQL pre-flight verification, workflow & SLA simulation, request-type/field migration previews, live Jira Cloud checking, and **Rovo MCP** tools with **zero external servers** and **zero automatic writes** to your native queues.
