@@ -308,6 +308,7 @@ export default function Migrations({ policy, synthetic, start, scope }: { policy
   const [inputs, setInputs] = useState<MigrationInputs>();
   const { domain } = policy;
   const sample = inputs?.sample;
+  const unavailable = inputs?.diagnostics?.filter(d => d.endsWith(" · Request type unavailable")) ?? [];
   const types = example ? [{ id: "example", name: "New employee", issueTypeId: domain.issueType.id }] : inputs?.requestTypes ?? [];
   const fields = example ? [{ id: "12345", name: "Delivery", options: [{ id: "71", name: "Courier" }, { id: "72", name: "Pickup" }] }]
     : domain.selects ?? [];
@@ -350,7 +351,14 @@ export default function Migrations({ policy, synthetic, start, scope }: { policy
             });
           }}>Load Jira inputs</button>
         </div>
-        {inputs?.diagnostics?.map(d => <Notice key={d} tone="warning">{d}</Notice>)}
+        {!!unavailable.length && <Notice tone="warning">
+          <p><strong>Request type available for {inputs?.samples?.length ?? 0} of {inputs?.total} issues.</strong> The others were skipped.
+            Check the Request Type field in Jira and your access to the request, then load again.</p>
+          <details><summary>Show {count(unavailable.length, "skipped issue")}</summary>
+            <p>{unavailable.map(d => d.split(" · ")[0]).join(", ")}</p>
+          </details>
+        </Notice>}
+        {inputs?.diagnostics?.filter(d => !unavailable.includes(d)).map(d => <Notice key={d} tone="warning">{d}</Notice>)}
         {inputs && <p className="muted">{policy.revision ? "Policy v" + policy.revision : "Draft policy"} · Current user · {inputs.observedAt}</p>}
       </>}
       {choices.length ? <label>{request ? "Source request type" : "Field in this context"}

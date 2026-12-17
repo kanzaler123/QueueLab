@@ -434,7 +434,7 @@ test("compares a loaded issue with its Jira baseline and clears evidence on a ne
           queues: [{ id: "7", match: true, errors: [] }],
         };
         return { requestTypes: [{ id: "9", name: "Join", issueTypeId: "101" }],
-          ...(days === 7 ? { samples: [sample], total: 1 } : { sample }) };
+          ...(days === 7 ? { samples: [sample], total: 2, diagnostics: ["DEMO-24 · Request type unavailable"] } : { sample }) };
       }
       export function lookup(key) {
         return { issue: { key, id: "42", fields: { issueTypeId: "101" } }, queues: [],
@@ -464,6 +464,9 @@ test("compares a loaded issue with its Jira baseline and clears evidence on a ne
   await expect(row).toHaveCount(0);
   await page.getByRole("combobox", { name: "Requests to analyze" }).selectOption("7");
   await page.getByRole("button", { name: "Load Jira inputs" }).click();
+  await expect(page.getByText("Request type available for 1 of 2 issues.")).toBeVisible();
+  await page.getByText("Show 1 skipped issue").click();
+  await expect(page.getByText("DEMO-24", { exact: true })).toBeVisible();
   await page.getByRole("combobox", { name: "Operation" }).selectOption("edit");
   await page.getByRole("textbox", { name: "Request type group" }).fill("Staff");
   await page.getByRole("combobox", { name: "Source in group now" }).selectOption("true");
@@ -850,9 +853,11 @@ test("separates historical SLA cycles from active goals and keeps recovery bound
     await page.getByLabel("Test issue key").fill("DEMO-" + key);
     await read.click();
     await expect(page.getByText(/Check the test input/)).toContainText(field);
+    if (key === "4") await expect(page.getByText(/Check the test input/)).toContainText("Model Normal / Jira High");
     await expect(page.getByText(/Bound request/)).toHaveCount(0);
   }
   await page.getByLabel("Test issue key").fill("DEMO-1");
+  await expect(page.getByText(/Check the test input/)).toHaveCount(0);
   await read.click();
   await expect(page.getByRole("row").filter({ hasText: "cf[70]" })).toContainText("Agrees");
   await page.getByLabel("Onboarding native queue").selectOption("1");

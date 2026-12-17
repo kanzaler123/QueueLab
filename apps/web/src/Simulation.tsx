@@ -63,6 +63,8 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
     onboardId: string; urgentId: string; checks: ReturnType<typeof evidence>; events: string[];
   }[]>([]);
   const [actual, setActual] = useState<QueueLookup>();
+  const [inputError, setInputError] = useState("");
+  const clearEvidence = () => { setActual(undefined); setInputError(""); };
   const [onboardId, setOnboard] = useState("");
   const [urgentId, setUrgent] = useState("");
   const storageKey = "queuelab:flow:" + scope + ":" + policy.id + ":" + (type?.id ?? "example");
@@ -86,7 +88,7 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
   });
   const tone = (value: string) => value === "Gap" ? "danger" : value === "Covered" ? "success" : value === "Unknown" ? "warning" : "info";
   const x = useMemo(() => expressions(domain, flow), [domain, flow]);
-  const change = (patch: Partial<Flow>) => { setFlow({ ...flow, ...patch }); setNotice(""); setActual(undefined); };
+  const change = (patch: Partial<Flow>) => { setFlow({ ...flow, ...patch }); setNotice(""); clearEvidence(); };
   const signature = (r: Repair, b: number, id: string, saved?: Expected) => {
     const results = get(r, b, id);
     if (results.length !== 1 || results[0].final.error || (!results[0].final.clock && !results[0].final.cycle.startsWith("Not "))) return "";
@@ -135,12 +137,12 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
       setNotice("Draft restored.");
     } catch { setNotice("Could not read the saved draft."); }
   };
-  const clear = () => { setActual(undefined); setKey(""); setNotice(""); };
+  const clear = () => { clearEvidence(); setKey(""); setNotice(""); };
   const code = [flow.type.id, caseId, branches[branch].name, repair].join("/");
   const config = useMemo(() => fingerprint(flow), [flow]);
   const recorded = observations.filter(o => o.config === config);
   const bind = (exportReport = false) => {
-    setActual(undefined);
+    clearEvidence();
     start("Reading native lists, history and SLA", async ({ signal }) => {
       const data = await client.lookup(key, true, Object.keys(step.selectIds ?? {}));
       signal.throwIfAborted();
@@ -154,7 +156,12 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
       const checks = evidence(data);
       const invalid = checks.filter(c => c.input && c.result !== "Agrees");
       if (invalid.length) {
-        throw new Error("Check the test input. " + invalid.map(c => c.label + " · " + c.result).join(", "));
+        setInputError(`Check the test input for ${data.issue.key}. ` + invalid.map(c => {
+          const value = (v: typeof c.observed) => c.label === "Priority" && typeof v === "string"
+            ? priorityName(domain, v) : String(v ?? "Unknown");
+          return `${c.label} · ${c.result} · Model ${value(c.prediction)} / Jira ${value(c.observed)}`;
+        }).join(". "));
+        return;
       }
       setBindings({ ...bindings, [code]: data.issue.id });
       setActual(data);
@@ -465,13 +472,18 @@ export default function Simulation({ policy, synthetic, scope, start }: Props) {
         }}>Clear binding and observations for this branch</button>
       </div>}
       <div className="row wrap">
-        <label>Test issue key<input value={key} onChange={e => { setKey(e.target.value); setActual(undefined); }} /></label>
+        <label>Test issue key<input value={key} onChange={e => { setKey(e.target.value); clearEvidence(); }} /></label>
         <button disabled={!key.trim() || current.length !== 1 || !!step.error} onClick={() => bind()}>Read Jira evidence</button>
         {actual && <button onClick={() => bind(true)}>Recheck and export evidence</button>}
-        <label>Observation<select value={stage} onChange={e => { setStage(e.target.value as typeof stage); setActual(undefined); }}>
+        <label>Observation<select value={stage} onChange={e => { setStage(e.target.value as typeof stage); clearEvidence(); }}>
           <option value="waiting">Before start date</option><option value="final">After recovery</option>
         </select></label>
       </div>
+      {inputError && <Notice tone="warning">
+        <p>{inputError}</p>
+        <p>Choose a matching issue or adjust the scenario, then read Jira evidence again.</p>
+        <button onClick={() => document.getElementById("scenario")?.scrollIntoView()}>Review scenario settings</button>
+      </Notice>}
       {actual && <>
         {actual.diagnostics.map(d => <Notice tone="warning" key={d}>{d}</Notice>)}
         <p>{actual.issue.key} · {actual.observedAt} · {caseId} · {branches[branch].name} · {repair}</p>
