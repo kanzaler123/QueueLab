@@ -24,7 +24,7 @@ Consider a **High** priority customer request labeled only `billing`:
 
 The same trap happens when renaming labels: swapping `labels = billing` to `labels = payments` can leave the Billing queue at **2 requests before and 2 requests after**, while both original tickets silently leave and **Charged twice** disappears from every working team queue.
 
-QueueLab catches these silent drops **before** you touch Jira, proposes guarded JQL fixes with zero out-of-scope side effects, and lets you verify changes directly against live Jira issues while keeping administrators 100% in control of native queue edits.
+QueueLab previews which requests would leave a team queue, suggests candidate fixes and shows modeled changes outside the chosen scope. Administrators can verify results against visible Jira issues before editing a native queue.
 
 ---
 
@@ -35,7 +35,7 @@ QueueLab catches these silent drops **before** you touch Jira, proposes guarded 
 - **Cross-Configuration Workflow & SLA Simulation (`Simulate`)** — Replay how **Automation rules + Workflow transitions + SLA pause/resume clocks + Business-hours calendars (`Asia/Singapore`, `UTC`, holidays) + Queue JQL** interact together. Isolate combinational failures (where neither Change A nor Change B drops tickets alone, only A + B together), compare repair trade-offs side by side, detect broken recovery transitions, and spot SLA overdue regressions even when queue coverage holds.
 - **Request Type & Field Migration Previews (`Migrations`)** — Preview duplicating or renaming a request type across direct, `requestTypesInGroup()`, and work-type filters, and separate historical stored single-select option IDs from future default and disabled-option behavior.
 - **Live Jira Cloud Verification & Managed Cleanup (`Jira checks`)** — Look up any visible issue, compare QueueLab predictions directly against Jira JQL matches and native JSM queue lists, pin real regression expectations, and safely manage opt-in test batches with strict identity-guarded cleanup.
-- **100% Native Atlassian Forge + Rovo MCP (`rovo:mcp`) + Open-Source Agent Skill** — Runs natively inside JSM Cloud (`jiraServiceManagement:queuePage`, React 19 Custom UI, Node.js 24, Forge KVS) with zero external backend and zero data egress. Built **fail-closed by design**: unsupported predicates (such as `currentUser()`) are explicitly flagged `Unknown` rather than silently guessed. Exposes three read-only Rovo MCP tools (`queuelab_get_policy`, `queuelab_check_candidate`, `queuelab_compare_candidate`) with SHA-256 `resultFingerprint` parity against the UI, paired with the open-source [`skills/queuelab-jql-review/SKILL.md`](skills/queuelab-jql-review/SKILL.md) recipe for third-party MCP agents (Claude Code, Cursor, VS Code).
+- **100% Native Atlassian Forge + Rovo MCP (`rovo:mcp`) + Agent Skill** — Runs natively inside JSM Cloud (`jiraServiceManagement:queuePage`, React 19 Custom UI, Node.js 24, Forge KVS) with zero external backend and zero data egress. Built **fail-closed by design**: unsupported predicates (such as `currentUser()`) are explicitly flagged `Unknown` rather than silently guessed. Exposes three read-only Rovo MCP tools (`queuelab_get_policy`, `queuelab_check_candidate`, `queuelab_compare_candidate`) with SHA-256 `resultFingerprint` parity against the UI, paired with the [`skills/queuelab-jql-review/SKILL.md`](skills/queuelab-jql-review/SKILL.md) recipe for third-party MCP agents (Claude Code, Cursor, VS Code).
 
 ---
 
@@ -68,7 +68,7 @@ Open the URL printed by Vite in your browser. **Synthetic preview** runs complet
 
 ## Verified in Jira Service Management Cloud
 
-QueueLab has been deployed to Atlassian Forge production (**v2.15.0**, engine **0.7.1**) and verified directly against live Jira Service Management Cloud sites:
+QueueLab runs on Atlassian Forge production (**v2.25.0**, engine **0.7.1**). The following checks were recorded across releases on Jira Service Management Cloud test sites.
 
 | Live Jira Cloud Verification | Key Result |
 | --- | --- |
@@ -77,7 +77,7 @@ QueueLab has been deployed to Atlassian Forge production (**v2.15.0**, engine **
 | **Live Billing 5-rule progression** (Production 2.14.0) | Reproduced the `2 → 2` member swap; final guarded rule passed **40/40** modeled cases (**0** out-of-scope changes), **5/5** live expectations, and **530 / 530** Jira query checks |
 | **Four-queue ownership verification** (70 queries × 20 issues) | **1,400 / 1,400** Jira query checks matched while flagging **4/4** VIP tickets misrouted into the wrong team queue |
 | **Rovo MCP end-to-end verification** (Production 2.15.0) | All **3** read-only Rovo MCP tools executed via OAuth with exact 64-character SHA-256 `resultFingerprint` parity against the UI |
-| **Automated test suite** | **144 Vitest tests** + **30 Playwright Chromium E2E tests** + ESLint + TypeScript + `forge lint` |
+| **Automated test suite** | **147 Vitest tests** + **34 Playwright Chromium E2E tests** + ESLint + TypeScript + `forge lint` |
 
 Full details and reproducible procedures are documented in [Validation & Benchmarks](docs/VALIDATION.md), [Judge Guide](docs/JUDGE_GUIDE.md), [Engine Semantics](docs/SEMANTICS.md), and [Architecture Decisions](docs/DECISIONS.md).
 
@@ -92,15 +92,15 @@ Full details and reproducible procedures are documented in [Validation & Benchma
 | [packages/engine](packages/engine) | Deterministic JQL parser/evaluator, bounded model checker (2,048-state budget + quotient compression), flow/SLA simulator, migration analyzer |
 | [packages/jira](packages/jira) | Jira Cloud REST & JSM Service Desk API adapter (`asUser()`), native queue comparator, managed test-fixture lifecycle |
 | [packages/contracts](packages/contracts) | Shared TypeScript schemas and SHA-256 policy/result fingerprinting |
-| [skills/queuelab-jql-review/SKILL.md](skills/queuelab-jql-review/SKILL.md) | Open-source Agent Skill teaching third-party MCP agents how to review JSM queue changes safely via QueueLab's Rovo MCP tools |
+| [skills/queuelab-jql-review/SKILL.md](skills/queuelab-jql-review/SKILL.md) | Agent Skill teaching third-party MCP agents how to review JSM queue changes safely via QueueLab's Rovo MCP tools |
 
 ### Commands
 
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Start the local offline synthetic preview with Vite |
-| `npm test` | Run all 144 Vitest engine, flow, Jira adapter, Forge resolver, and oracle tests |
+| `npm test` | Run all 147 Vitest engine, flow, Jira adapter, Forge resolver, and oracle tests |
 | `npm run lint` | Lint all apps, packages, and tests with ESLint |
 | `npx playwright install chromium` | Install Chromium for browser E2E tests if needed |
-| `npm run test:e2e` | Run all 30 Playwright E2E scenarios across desktop and mobile viewports |
+| `npm run test:e2e` | Run all 34 Playwright E2E scenarios across desktop and mobile viewports |
 | `npm run build` | Type-check and bundle the Forge Custom UI and Node.js 24 resolver |

@@ -164,6 +164,6 @@ export function download(name: string, data: unknown) {
 
 export type StartTask = (
   title: string,
-  task: (options: Required<Pick<EngineOptions, "signal" | "onProgress">>) => Promise<void>,
+  task: (options: Required<Pick<EngineOptions, "signal" | "onProgress">> & { finish: (update: () => void) => void }) => Promise<void>,
   mode?: "write" | "batch",
 ) => void;

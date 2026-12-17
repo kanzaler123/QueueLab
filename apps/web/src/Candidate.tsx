@@ -397,8 +397,8 @@ export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, s
     } else setDraft(current);
     const comparison = await client.compare(policy, id, proposed.jql, options);
     options.signal.throwIfAborted();
-    setDraft({ ...proposed, result: comparison });
-    requestAnimationFrame(() => document.getElementById("comparison-summary")?.scrollIntoView({ block: "start" }));
+    options.finish(() => setDraft({ ...proposed, result: comparison }));
+    document.getElementById("comparison-summary")?.scrollIntoView({ block: "start" });
   });
   const active = Object.fromEntries(Object.entries(extra).filter(([id]) => !disabled.includes(id) && policy.queues.some(q => q.id === id)));
   const combined = disabled.includes(queueId) || Object.keys(active).length || options.types?.length ||
@@ -567,12 +567,12 @@ export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, s
           </label>
           <button className="primary" disabled={needsTeams || (!disabled.includes(queueId) && (!jql.trim() || jql.length > maxJqlLength))} onClick={() => {
             configure();
-            start("Scanning visible Jira issues", async ({ signal }) => {
+            start("Scanning visible Jira issues", async ({ signal, finish }) => {
               const next = await client.scan(policy, queueId, disabled.includes(queueId) ? queue.jql : jql,
                 days ? Number(days) : undefined, active, options.business ? { ...options, business } : options);
               signal.throwIfAborted();
-              setDraft({ policy, queueId, jql, settings, preview: next, result: combined ? undefined : result });
-              requestAnimationFrame(() => document.getElementById("scan-summary")?.scrollIntoView({ block: "center" }));
+              finish(() => setDraft({ policy, queueId, jql, settings, preview: next, result: combined ? undefined : result }));
+              document.getElementById("scan-summary")?.scrollIntoView({ block: "center" });
             });
           }}>Scan issues</button>
         </div>

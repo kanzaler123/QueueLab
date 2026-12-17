@@ -15,10 +15,10 @@ Welcome! You can evaluate QueueLab's core value in **under 2 minutes** with zero
 
 ## Start here · One click after installation
 
-1. As a site administrator, open the private Forge Sharing installation link supplied with the Codegeist submission. Select your Jira Service Management Cloud test site, review the requested Forge scopes, and install.
+1. As a site administrator, open the Forge installation link in the private Devpost judging fields. Choose **Get app**, select a test site with Jira Service Management Cloud, review the requested permissions and choose **Install**. Use a site with a service project. If an installation already exists, open the existing app or choose a different test site.
 2. As a licensed JSM agent with **Browse Projects**, open any service project—even a brand-new empty one. In **Queues**, open **All open** (or any native queue), then select **QueueLab** in the sidebar or under **Apps**.
    - *Tip: First-time Forge initialization in Jira Cloud can take up to a minute. If loading bars linger on initial open, click any native queue and select **QueueLab** again.*
-3. On **Workbench**, click **Run billing example**. Choose **Edit & compare** on any rule, change the filter and click **Compare candidate**. You can **Try suggested fix** and **Restore my filter** without changing your project or its drafts. **Compare my queues** returns to your project.
+3. On **Workbench**, click **Run billing example**. Follow the five rules below. To test editing, choose **Edit & compare**, set **Starting rule** to **Switch to payments**, append ` AND priority != 1` to **Candidate JQL** and click **Compare candidate**. Choose **Try suggested fix**, then **Restore my filter**. Use **Back to example** and **Back to workbench** to return without saving changes.
 
 ### What to look for: "Same count, different requests"
 
@@ -146,13 +146,13 @@ Submit a test request through the project's customer portal, look up its key in 
 
 ## Optional MCP check
 
-QueueLab's workbench runs standalone with no MCP client required. To verify our **Best App with Atlassian MCP** (`rovo:mcp`) integration—including the companion open-source Agent Skill at [`skills/queuelab-jql-review/SKILL.md`](../skills/queuelab-jql-review/SKILL.md):
+The workbench runs without an MCP client. To test the **Best app with Atlassian MCP** entry, use the three read-only tools exposed through `rovo:mcp`. No separate agent skill is required.
 
-1. Install QueueLab on a dedicated test site, save a policy in the workbench, reload it, and copy the **Policy ID** from **Check evidence & scope**.
+1. In a dedicated test project with at least two priorities, have a project administrator choose **Policy → Use guided drafts**. This replaces the working draft. Confirm the change, choose **Save & check**, then reload and copy the **Policy ID** from **Workbench → Check evidence & scope**.
 2. As a site or organization administrator, open **Atlassian Administration → Apps → Sites → your site → Connected apps → QueueLab** and enable **Expose tools to MCP-compatible apps** (see [Rovo MCP docs](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/)).
 3. In an approved remote MCP client, connect to `https://mcp.atlassian.com/forge/46484fa4-3adf-4019-8ca4-fd7ae1acfe7d`, select your site in the OAuth prompt, review the read-only scopes, and authorize. Verify all three tools are discovered: `queuelab_get_policy`, `queuelab_check_candidate`, and `queuelab_compare_candidate`.
 4. Call `queuelab_get_policy` with your `policyId`. Using the returned `revision`, `policyFingerprint`, and a `queueId`, call `queuelab_check_candidate` and `queuelab_compare_candidate` with a proposed replacement `jql` string (up to 4,096 characters).
-5. Run the identical JQL in **Compare change** inside the QueueLab UI and confirm the 64-character `resultFingerprint` matches bit-for-bit across the UI and both MCP tools. You can also verify stale-revision (`STALE`), unsupported-predicate (`UNKNOWN`), and permission-denial guardrails. None of the tools modify policies or issues.
+5. Run the identical JQL in **Compare → Compare candidate → Comparison evidence** inside the QueueLab UI and confirm the 64-character `resultFingerprint` matches bit-for-bit across the UI and both MCP tools. You can also verify stale-revision (`STALE`), unsupported-predicate (`UNKNOWN`), and permission-denial guardrails. None of the tools modify policies or issues.
 6. Disconnect the test client and restore the exposure setting when done.
 
 ---

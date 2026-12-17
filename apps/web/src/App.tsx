@@ -1,4 +1,5 @@
 import { Activity, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   Download, FlaskConical, GitCompareArrows, LayoutDashboard, LoaderCircle,
   Play, RefreshCw, Search, SlidersHorizontal, Workflow,
@@ -8,13 +9,14 @@ import { fingerprint, type CheckRun, type Fixture, type Policy, type Witness, ty
 import { projectScope } from "../../../packages/contracts/template";
 import { representsCase } from "../../../packages/engine/case";
 import type { BillingDraft } from "./BillingExample";
-import { Candidate, type CandidateDraft } from "./Candidate";
+import type { CandidateDraft } from "./Candidate";
 import { JiraChecks } from "./JiraChecks";
 import { FirstCheck, PolicyEditor } from "./PolicyEditor";
 import { Workbench } from "./Workbench";
 import { Badge, Dialog, Notice, count, download, labelName, priorityName, type StartTask } from "./ui";
 
 const BillingExample = lazy(() => import("./BillingExample"));
+const Candidate = lazy(() => import("./Candidate").then(({ Candidate }) => ({ default: Candidate })));
 const Migrations = lazy(() => import("./Migrations"));
 const Simulation = lazy(() => import("./Simulation"));
 const tabs = [
@@ -69,6 +71,10 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
     let lastProgressAt = 0;
     task({
       signal,
+      finish: update => flushSync(() => {
+        update();
+        setBusy(undefined);
+      }),
       onProgress: (done, total) => {
         const now = performance.now();
         if (done === total || now - lastProgressAt >= 40) {
@@ -124,16 +130,19 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
       setVisited({});
       const { initialRun, checkError, ...data } = await (request ?? client.load(typeId, undefined, true));
       options.signal.throwIfAborted();
-      setWorkspace(data);
-      change(data.policy);
-      show("Workbench");
-      if (checkError) setError(checkError);
-      else if (initialRun) setRun(initialRun);
-      else if (data.mode === "synthetic" || data.policy.revision) {
+      const open = () => {
+        setWorkspace(data);
+        change(data.policy);
+        show("Workbench");
+        if (checkError) setError(checkError);
+        else if (initialRun) setRun(initialRun);
+      };
+      if (!checkError && !initialRun && (data.mode === "synthetic" || data.policy.revision)) {
+        open();
         const result = await client.check(data.policy, options);
         options.signal.throwIfAborted();
         setRun(result);
-      }
+      } else options.finish(open);
     });
     if (dirty || hasComparison) setConfirmation({ title: "Reload the project?", text: "This discards unsaved policy changes and the current comparison.", proceed: read });
     else read();
@@ -186,11 +195,12 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
       if (exportResult) options.signal.addEventListener("abort", () => setRun(run), { once: true });
       let current = next.regressions.some(r => r.issueId.includes("-")) ? await resolvePolicy(next, options.signal) : next;
       let mode = workspace?.mode;
+      let initialRun: CheckRun | undefined;
       if (save) {
         const saved = await client.save(current);
         change(saved);
         setWorkspace(previous => previous && { ...previous, policy: saved });
-        const refreshed = await client.load(saved.domain.issueType.id).catch(reason => {
+        const { initialRun: checked, checkError, ...refreshed } = await client.load(saved.domain.issueType.id, undefined, true).catch(reason => {
           throw new Error("Policy saved, but the project could not be reloaded. " + reason.message);
         });
         setWorkspace(refreshed);
@@ -199,9 +209,11 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
         if (fingerprint(current) !== fingerprint(saved)) {
           throw new Error("The policy or source changed after saving. Reload the project to review the current version.");
         }
+        if (checkError) throw new Error(checkError);
+        initialRun = checked;
       }
       const previousRun = run;
-      const result = await client.check(current, options);
+      const result = initialRun ?? await client.check(current, options);
       options.signal.throwIfAborted();
       const linked = exportResult && previousRun ? previousRun.states.filter(item => item.fixtureId) : [];
       if (linked.length) {
@@ -231,10 +243,12 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
         }
         result.witnesses = result.states.filter(item => item.violations.length);
       }
-      if (!exportResult && !save) change(current);
-      if (exportResult && caseItem) setCaseItem(result.states.find(item => fingerprint(item.fields) === fingerprint(caseItem.fields)));
-      setRun(result);
-      show("Workbench");
+      options.finish(() => {
+        if (!exportResult && !save) change(current);
+        if (exportResult && caseItem) setCaseItem(result.states.find(item => fingerprint(item.fields) === fingerprint(caseItem.fields)));
+        setRun(result);
+        show("Workbench");
+      });
       if (exportResult) download("queuelab-check", { mode, policy: current, run: result });
       if (save) setMessage(synthetic ? "Policy saved in this browser tab." : "Shared QueueLab policy saved.");
     }, save ? "write" : undefined);
@@ -449,7 +463,8 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
                 <button onClick={setupQueues}>{workspace.nativeQueues.length ? "Add or import queues" : "Set up my queues"}</button>
               </div>
             </section>}
-            {page === "Compare" && !!policy.queues.length && <Candidate policy={policy} synthetic={synthetic} item={caseItem} start={start}
+            {page === "Compare" && !!policy.queues.length && <Suspense fallback={<p>Loading comparison…</p>}>
+              <Candidate policy={policy} synthetic={synthetic} item={caseItem} start={start}
               editBilling={() => show("Billing draft")} setupQueues={setupQueues}
               draft={candidate} setDraft={setCandidate} scope={workspace.draftScope ?? "local"}
               remember={(expectations, key) => {
@@ -466,7 +481,8 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
                 requestAnimationFrame(() => document.getElementById("expectations")?.scrollIntoView());
               }}
               stage={(id, jql) => check({ ...policy, queues: policy.queues.map(q => q.id === id ? { ...q, jql } : q) })}
-              recheck={(queueId, jql) => recheck(policy, queueId, jql)} />}
+              recheck={(queueId, jql) => recheck(policy, queueId, jql)} />
+            </Suspense>}
           </> : !busy && (bridgeFailed
             ? <button className="primary" onClick={() => window.location.reload()}>Reload QueueLab</button>
             : <button className="primary" onClick={() => load()}>Retry connection</button>)}

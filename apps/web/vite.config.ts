@@ -15,11 +15,15 @@ export default defineConfig({
     name: "preload-forge-bridge",
     apply: "build",
     transformIndexHtml(_, { bundle }) {
-      const bridge = Object.values(bundle ?? {}).find(chunk =>
-        chunk.type === "chunk" && chunk.moduleIds.some(id => id.includes("/@forge/bridge/")));
-      if (bridge?.type !== "chunk") return;
-      return [bridge.fileName, ...bridge.imports].map(file => ({
-        tag: "link", attrs: { rel: "modulepreload", crossorigin: "", href: `./${file}` },
+      const chunks = Object.values(bundle ?? {}).filter(chunk => chunk.type === "chunk");
+      const bridge = chunks.find(chunk => chunk.moduleIds.some(id => id.includes("/@forge/bridge/")));
+      const main = chunks.find(chunk => chunk.moduleIds.some(id => id.endsWith("/src/main.tsx")));
+      if (!bridge || !main) return;
+      const first = [...bridge.imports, bridge.fileName];
+      const files = new Set([...first, main.fileName, ...main.imports, ...main.viteMetadata!.importedCss]);
+      return [...files].map(file => ({
+        tag: "link", attrs: { ...(file.endsWith(".css") ? { rel: "preload", as: "style" } : { rel: "modulepreload" }),
+          ...(first.includes(file) && { fetchpriority: "high" }), crossorigin: "", href: `./${file}` },
       }));
     },
   }],

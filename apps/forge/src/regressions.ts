@@ -1,7 +1,8 @@
-import { fingerprint, maxJqlLength, type History, type JiraStatus, type Policy } from "../../../packages/contracts";
+import { fingerprint, maxJqlLength, type History, type Issue, type JiraStatus, type Policy } from "../../../packages/contracts";
 import { engineVersion } from "../../../packages/contracts/run";
 import { compare, compile, referencedSelects } from "../../../packages/engine";
 import type { JiraClient } from "../../../packages/jira";
+import { mapConcurrent } from "../../../packages/jira/http";
 import { type openPolicy, regressionIds, requireInput } from "./policy";
 
 export async function reviewCandidate({ jira, fresh }: Awaited<ReturnType<typeof openPolicy>>,
@@ -9,7 +10,12 @@ export async function reviewCandidate({ jira, fresh }: Awaited<ReturnType<typeof
   requireInput(typeof jql === "string" && jql.trim() && jql.length <= maxJqlLength,
     `Enter a candidate up to ${maxJqlLength} characters.`);
   requireInput(policy.queues.some(q => q.id === queueId), "Choose a queue in this policy.");
-  const raw = compare(policy, queueId, jql);
+  const model = Promise.resolve().then(() => compare(policy, queueId, jql));
+  const hasIssues = policy.regressions.length > 0;
+  const [parsed, raw] = await Promise.all([
+    jira.parse([jql, policy.scope, ...policy.queues.map(q => q.jql), ...policy.targets.map(t => t.when)]),
+    model, !hasIssues && model.then(() => fresh()),
+  ]);
   // Candidate UI and MCP tools only use witness fields and violations.
   const compactWitness = <T extends { matches: Record<string, unknown> }>(w: T): T => ({ ...w, matches: {} });
   const result = {
@@ -19,8 +25,6 @@ export async function reviewCandidate({ jira, fresh }: Awaited<ReturnType<typeof
     newFailures: raw.newFailures.map(compactWitness),
     resolved: raw.resolved.map(compactWitness),
   };
-  const parsed = await jira.parse([jql, policy.scope, ...policy.queues.map(q => q.jql),
-    ...policy.targets.map(t => t.when)]);
   const parseErrors = parsed.flat();
   if (parseErrors.length) {
     result.after.model.status = "UNKNOWN";
@@ -29,7 +33,7 @@ export async function reviewCandidate({ jira, fresh }: Awaited<ReturnType<typeof
       result.before.model.status = "UNKNOWN";
       result.before.model.complete = false;
     }
-    await fresh();
+    if (hasIssues) await fresh();
     const evidence = {
       ...result,
       safe: false,
@@ -45,7 +49,7 @@ export async function reviewCandidate({ jira, fresh }: Awaited<ReturnType<typeof
   }
   const expectChange = !result.after.model.complete || result.added.length > 0 || result.removed.length > 0;
   const { history, ...observation } = await observe(jira, policy, { queueId, jql, expectChange });
-  await fresh();
+  if (hasIssues) await fresh();
   const safe = result.safe && !parseErrors.length && !history.expectationFailures.length
     && history.status === "COMPLETE_FOR_SCOPE" && observation.jiraStatus === "JIRA_CONFIRMED";
   const evidence = { ...result, ...observation, safe, parseErrors, expectationFailures: history.expectationFailures,
@@ -57,6 +61,7 @@ export async function observe(
   jira: JiraClient,
   policy: Policy,
   candidate?: { queueId: string; jql: string; expectChange?: boolean },
+  initialIssues?: Issue[],
 ) {
   const projectId = policy.domain.project.id;
   const ids = regressionIds(policy);
@@ -74,7 +79,7 @@ export async function observe(
     return result;
   }
   const selects = referencedSelects(policy, candidate?.jql);
-  const issues = await jira.issues(projectId, ids, selects);
+  const issues = initialIssues ?? await jira.issues(projectId, ids, selects);
   requireInput(issues.every(i => i.fields.issueTypeId === policy.domain.issueType.id),
     "A regression issue is outside the selected issue type.");
   const { matches, status } = await jira.stableMatch(projectId, ids, queries);
@@ -85,6 +90,8 @@ export async function observe(
     return result;
   };
   if (status === "PENDING_INDEX") return pending();
+  const memberships = await mapConcurrent(policy.queues, 4, async (queue, index) =>
+    queue.kind === "native" && !matches[index].errors.length ? jira.queueMembership(policy.serviceDeskId, queue, ids) : undefined);
   let unknown = false, disagree = false;
   for (const [index, row] of matches.entries()) {
     if (row.errors.length) {
@@ -93,13 +100,10 @@ export async function observe(
       unknown = true;
       continue;
     }
-    const native = policy.queues[index];
-    if (native?.kind === "native") {
-      const actual = await jira.queueMembership(policy.serviceDeskId, native, ids);
-      if (ids.some(id => actual.includes(id) !== row.matchedIssues.includes(id))) {
-        disagree = true;
-        diagnostics.push(`${native.name}: native queue membership differs from jql/match.`);
-      }
+    const actual = memberships[index];
+    if (actual && ids.some(id => actual.includes(id) !== row.matchedIssues.includes(id))) {
+      disagree = true;
+      diagnostics.push(`${policy.queues[index].name}: native queue membership differs from jql/match.`);
     }
     const compiled = compile(queries[index], policy.domain);
     const matched = new Set(row.matchedIssues);

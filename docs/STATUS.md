@@ -1,6 +1,6 @@
 # QueueLab Release & Delivery Summary
 
-**Current Production Release:** Forge Production **v2.15.0** · Verification Engine **v0.7.1**
+**Current Production Release:** Forge Production **v2.25.0** · Verification Engine **v0.7.1**
 
 QueueLab is deployed and running live on Atlassian Forge for Jira Service Management Cloud, delivering end-to-end queue verification, cross-configuration workflow & SLA simulation, request-type and field migration previews, live Jira Cloud checking, and read-only Rovo MCP tools.
 
@@ -11,18 +11,23 @@ QueueLab is deployed and running live on Atlassian Forge for Jira Service Manage
 | Module | Status | Highlights |
 | --- | --- | --- |
 | **Forge Workbench & Trust Boundary** | Shipped | Native `jiraServiceManagement:queuePage` React 19 Custom UI + Node.js 24 Forge resolver; zero external servers, zero egress, `asUser()` scoped permissions |
-| **Deterministic JQL Engine (v0.7.1)** | Shipped | Fast-path + Atlaskit JQL parser, `EMPTY` + `OTHER` label abstraction, lossless quotient compression, 2,048-state budget, sub-10 ms local verification, fail-closed `Unknown` handling |
+| **Deterministic JQL Engine (v0.7.1)** | Shipped | Fast-path + Atlaskit JQL parser, `EMPTY` + `OTHER` label abstraction, lossless quotient compression, 2,048-state budget, fail-closed `Unknown` handling |
 | **One-Click Billing Walkthrough** | Shipped | Zero-setup interactive 5-rule demo inside any JSM project (even empty ones), proving the `2 → 2` silent drop and 40/40 guarded repair without touching drafts or Jira |
 | **Policy & Candidate Compare** | Shipped | Business coverage, fallback, mutual exclusivity, ownership targets, **Suggest JQL** guarded repairs, multi-filter **Scan issues**, and native reload & recheck |
 | **Workflow & SLA Simulation (`Simulate`)** | Shipped | Four-branch combinational replay (Baseline, A, B, A + B), side-by-side repair comparison, `Asia/Singapore` & `UTC` business-hours clocks, baseline diffing, and broken recovery detection |
 | **Request Type & Field Migrations (`Migrations`)** | Shipped | Direct, `requestTypesInGroup()`, and work-type impact analysis; separation of stored single-select option IDs vs. future default/disabled options |
 | **Live Jira Verification & Cleanup** | Shipped | Live issue lookup, JSM native queue comparison, 20-issue matrix & 5-issue Billing verification, Forge KVS versioned policies, and strict identity-guarded multi-tab cleanup |
-| **Rovo MCP Integration (`rovo:mcp`)** | Shipped | Three read-only Forge actions (`queuelab_get_policy`, `queuelab_check_candidate`, `queuelab_compare_candidate`) with bit-for-bit 64-char SHA-256 `resultFingerprint` parity against the UI, plus open-source [`skills/queuelab-jql-review/SKILL.md`](../skills/queuelab-jql-review/SKILL.md) for third-party MCP agents |
-| **Submission & Quality Suite** | Shipped | 144 Vitest tests, 30 Playwright E2E tests, clean CI, [Devpost Entry](DEVPOST.md), [Judge Guide](JUDGE_GUIDE.md), [Demo Script](DEMO_SCRIPT.md), and [Validation Report](VALIDATION.md) |
+| **Rovo MCP Integration (`rovo:mcp`)** | Shipped | Three read-only Forge actions (`queuelab_get_policy`, `queuelab_check_candidate`, `queuelab_compare_candidate`) with bit-for-bit 64-char SHA-256 `resultFingerprint` parity against the UI, plus [`skills/queuelab-jql-review/SKILL.md`](../skills/queuelab-jql-review/SKILL.md) for third-party MCP agents |
+| **Submission & Quality Suite** | Shipped | 147 Vitest tests, 34 Playwright E2E tests, [Devpost Entry](DEVPOST.md), [Judge Guide](JUDGE_GUIDE.md), [Demo Script](DEMO_SCRIPT.md), and [Validation Report](VALIDATION.md) |
 
 ---
 
 ## Release History
+
+### Production 2.25.0 (2026-12-17) · Engine 0.7.1
+
+- Released the build tested on development 2.27.0. Project reads can overlap, and the browser remembers the default policy ID for the current tab. Jira still determines the selected work type and permissions.
+- Verified all five Billing rules in Jira Cloud, edited a candidate, tried the suggested fix and restored the original draft. See [validation details](VALIDATION.md#production-2250--billing-walkthrough).
 
 ### Production 2.15.0 (2026-12-16) · Engine 0.7.1
 - Enhanced **Workbench → Run billing example** to walk named customer requests (`Charged twice`, `Account blocked`, `Card declined`, `Checkout down`, `Receipt missing`) through all five progressive rules with zero project setup.

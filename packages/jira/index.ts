@@ -136,10 +136,16 @@ export class JiraClient extends JiraHttp {
     }
   }
 
-  async importProject(projectId: string, options: { includeQueues?: boolean; permissions?: JiraPermissions } = {}): Promise<JiraProject> {
-    const permissions = options.permissions ?? await this.permissions(projectId);
-    if (!permissions.browse) throw new JiraError("DENIED", "Browse Projects permission required.");
-    const [desk, queues] = await Promise.all([
+  async importProject(projectId: string, options: {
+    includeQueues?: boolean; permissions?: JiraPermissions | Promise<JiraPermissions>;
+  } = {}): Promise<JiraProject> {
+    const requireBrowse = (permissions: JiraPermissions) => {
+      if (!permissions.browse) throw new JiraError("DENIED", "Browse Projects permission required.");
+      return permissions;
+    };
+    const access = options.permissions ?? await this.permissions(projectId);
+    const [permissions, desk, queues] = await Promise.all([
+      access instanceof Promise ? access.then(requireBrowse) : requireBrowse(access),
       this.request<ServiceDesk>(route`/rest/servicedeskapi/servicedesk/projectId:${projectId}`),
       options.includeQueues === false ? [] : this.servicePages(
         start => route`/rest/servicedeskapi/servicedesk/projectId:${projectId}/queue?start=${start}&limit=50`,
@@ -448,26 +454,25 @@ export class JiraClient extends JiraHttp {
 
   async parse(jqls: string[]): Promise<string[][]> {
     valid(strings(jqls) && jqls.length > 0, "Queries are required.");
-    const results: string[][] = [];
-    for (let i = 0; i < jqls.length; i += 10) {
-      const batch = jqls.slice(i, i + 10);
+    const batches = Array.from({ length: Math.ceil(jqls.length / 10) }, (_, i) => jqls.slice(i * 10, i * 10 + 10));
+    const results = await mapConcurrent(batches, 4, async batch => {
       const { queries } = await this.request<{
         queries: { query: string; errors?: string[]; warnings?: string[]; structure?: object }[];
       }>(
         route`/rest/api/3/jql/parse?validation=strict`, { queries: batch },
       );
       complete(Array.isArray(queries) && queries.length === batch.length);
-      queries.forEach((q, index) => {
+      return queries.map((q, index) => {
         complete(q?.query === batch[index] && (q.errors === undefined || strings(q.errors))
           && (q.warnings === undefined || strings(q.warnings)));
         const errors = [...(q.errors ?? []), ...(q.warnings ?? []).map(w => `Jira warning: ${w}`)];
         if (!errors.length && (!q.structure || !Object.keys(q.structure).length)) {
           errors.push("Jira did not return the parsed query structure.");
         }
-        results.push(errors);
+        return errors;
       });
-    }
-    return results;
+    });
+    return results.flat();
   }
 
   async match(issueIds: string[], jqls: string[]): Promise<JiraMatch[]> {

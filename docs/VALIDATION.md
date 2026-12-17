@@ -1,6 +1,6 @@
 # QueueLab Validation & Benchmarks
 
-This report summarizes live **Jira Service Management Cloud** verification, **Rovo MCP** end-to-end checks, engine performance measurements, and automated test coverage for **QueueLab Production 2.15.0** (**Engine 0.7.1**).
+This report covers **QueueLab Production 2.25.0** and earlier Jira Service Management Cloud and Rovo MCP test runs. Historical results are labeled by release.
 
 ---
 
@@ -15,7 +15,7 @@ This report summarizes live **Jira Service Management Cloud** verification, **Ro
 | **Customer portal & native queue sync** | Production 2.15.0 · Engine 0.7.1 | **3/3** native queue lists & status transitions matched Jira; graceful missing-SLA reporting & clean deletion |
 | **Live Rovo MCP parity** | Production 2.15.0 · Forge MCP OAuth | All **3** read-only tools executed with exact 64-char SHA-256 `resultFingerprint` parity against the UI |
 | **Exhaustive engine equivalence sweeps** | Local Node.js 24 · Engine 0.7.1 | **468,360** cached vs. direct checks, **2,816** simulation checks, **5,000+** calendar checks — **100%** agreement |
-| **Automated CI & browser suite** | Vitest + Playwright Chromium + Forge CLI | **144** Vitest tests + **30** E2E tests + ESLint + TypeScript + Vite/esbuild build + `forge lint` passing |
+| **Automated test suite** | Vitest + Playwright Chromium + Forge CLI | **147** Vitest tests + **34** E2E tests + ESLint + TypeScript + Vite/esbuild build + `forge lint` passing |
 
 ---
 
@@ -38,6 +38,14 @@ Key verified outcomes:
 - **530 / 530 exact Jira query agreements**: Across 53 JQL queries × 5 issues before and after the repair, all **530** predictions matched Jira Cloud with **0 differences** and **0 unknowns**. A separate check of the native **All open** queue list agreed on all 5 issues.
 - **Combined-scan guardrails**: Enabling a second filter cleanly cleared single-filter approval and exposed cross-queue overlap; returning to the primary comparison restored the verdict.
 - **Zero-trace cleanup**: All 5 temporary issues were deleted through QueueLab's identity-guarded cleanup flow (HTTP 404 verified on every ID, empty ledger, untouched shared policy and native Jira queues).
+
+### Production 2.25.0 · Billing walkthrough
+
+On 17 December 2026, the production JSM workbench loaded `main-CD6-nUMG.js`, the same frontend entry as development 2.27.0. The existing test project showed a passing 20-case model. In **Run billing example**, both original members left a two-request queue. The third rule exposed an unlisted label and the fifth passed **40/40** generated cases with no changes outside scope. In **Edit & compare**, appending ` AND priority != 1` to the first rule produced a gap. **Try suggested fix** changed the draft and **Restore my filter** recovered the exact input. Returning to the workbench preserved the project result.
+
+The walkthrough uses simulated inputs inside the live Jira app. The ticket comparisons and OAuth checks below are separate historical runs.
+
+A site administrator used the Forge link provided to judges to install QueueLab on a separate Jira Cloud site for the first time. The installer reported success and Forge listed the production installation as current. That site had Jira Software only. The in-app walkthrough above ran on an existing JSM Cloud installation under the same account.
 
 ### Production 2.15.0 · First-use walkthrough & portal sync
 
@@ -101,6 +109,6 @@ Warm-up of 4 calls followed by 25 timed synchronous `check(policy)` runs on a 7-
 
 Run `npm test`, `npm run lint`, `npm run build`, and `npm run test:e2e` from the repository root:
 
-- **144 Vitest tests** (`packages/engine`, `tests/integration`, `tests/oracle`) covering JQL parsing, `EMPTY`/`OTHER` label modeling, quotient compression, suggestion generation, workflow/SLA simulation, migrations, Jira REST adapter, Forge KVS storage/recovery, and Rovo MCP handlers.
-- **30 Playwright Chromium E2E tests** covering the Billing walkthrough, Simulate, Migrations, Compare & combined scans, Jira checks, multi-tab KVS cleanup & recovery, interrupted saves, retries, and responsive layouts (`390 px`, `960 px`, and `1,280 px` with zero uncaught page errors and zero horizontal overflow).
-- **Zero-warning static gates**: ESLint, strict TypeScript (`tsc --noEmit`), Vite + esbuild production bundling, and `forge lint`.
+- **147 Vitest tests** (`packages/engine`, `tests/integration`, `tests/oracle`) covering JQL parsing, `EMPTY`/`OTHER` label modeling, quotient compression, suggestion generation, workflow/SLA simulation, migrations, Jira REST adapter, Forge KVS storage/recovery, and Rovo MCP handlers.
+- **34 Playwright Chromium E2E tests** covering the Billing walkthrough, Simulate, Migrations, Compare & combined scans, Jira checks, multi-tab KVS cleanup & recovery, interrupted saves, retries, and responsive layouts (`390 px`, `960 px`, and `1,280 px` with zero uncaught page errors and zero horizontal overflow).
+- **Build checks** include ESLint, strict TypeScript (`tsc --noEmit`), Vite and esbuild production bundling, and `forge lint`.

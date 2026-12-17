@@ -18,7 +18,16 @@ async function unpack<T extends object>(result: ReportResponse<T>): Promise<T> {
 
 export async function load(issueTypeId?: string, fixtureRuns?: string[], checkSaved = false): Promise<LoadedWorkspace> {
   if (local) return (await import("./preview")).load();
-  return unpack(await (await bridge())("load", { issueTypeId, fixtureRuns, checkSaved }));
+  const key = "queuelab:default-policy";
+  let defaultPolicyId: string | undefined;
+  if (issueTypeId === undefined) {
+    try { defaultPolicyId = sessionStorage.getItem(key) ?? undefined; } catch {}
+  }
+  const data = await unpack(await (await bridge())("load", { issueTypeId, fixtureRuns, checkSaved, defaultPolicyId }));
+  if (issueTypeId === undefined && data.policy.id !== defaultPolicyId) {
+    try { sessionStorage.setItem(key, data.policy.id); } catch {}
+  }
+  return data;
 }
 
 export async function save(policy: Policy) {

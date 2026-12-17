@@ -1,6 +1,7 @@
 import { fingerprint, maxJqlLength, type Domain, type Policy, type Queue } from "../../../packages/contracts";
 import { projectScope } from "../../../packages/contracts/template";
 import { JiraClient, JiraError, type JiraProject } from "../../../packages/jira";
+import { numeric } from "../../../packages/jira/http";
 import { Storage } from "./storage";
 
 export function requireInput(ok: unknown, message: string): asserts ok {
@@ -23,7 +24,7 @@ export function bindPolicy(user: ReturnType<typeof projectSession>, current: Awa
   const policy = draft ?? current.policy;
   validatePolicy(policy, current.policy, current.project.queues, maxQueues);
   const fresh = async (saving = false) => {
-    const latest = await readContext(user.jira, user.store, user.projectId, current.policy.domain.issueType.id, current.policy.revision);
+    const latest = await readContext(user.jira, user.store, user.projectId, current.policy.domain.issueType.id, current);
     requireInput(latest.policy.sourceFingerprint === policy.sourceFingerprint
       && latest.policy.revision === policy.revision && fingerprint(latest.policy.domain) === fingerprint(policy.domain),
       "Source, domain or policy changed during this check. Reload before comparing.");
@@ -73,23 +74,40 @@ export function regressionIds(p: Policy) {
   return [...new Set(p.regressions.map(r => r.issueId))];
 }
 
-export async function readContext(jira: JiraClient, store: Storage, projectId: string, issueTypeId?: string, knownRevision?: number) {
-  const [permissions, types] = await Promise.all([jira.permissions(projectId), jira.issueTypes(projectId)]);
-  if (!permissions.browse) throw new JiraError("DENIED", "Browse Projects permission required.");
-  const issueTypes = types.map(({ id, name }) => ({ id, name }));
-  const selected = issueTypeId === undefined ? types[0] : types.find(t => t.id === issueTypeId);
-  requireInput(selected, "Select an issue type available in this project.");
-  const { statuses = [], ...issueType } = selected;
+export async function readContext(jira: JiraClient, store: Storage, projectId: string, issueTypeId?: string,
+  previous?: { policy: Policy; project: JiraProject }, defaultPolicyId?: string) {
   const notices: string[] = [];
+  const readMeta = (type: string) => jira.createMeta(projectId, type).catch(error => {
+    if (!(error instanceof JiraError)) throw error;
+    notices.push(`Create metadata unavailable. ${error.message}`);
+    return undefined;
+  });
+  const access = jira.permissions(projectId);
+  const selection = jira.issueTypes(projectId).then(types => {
+    const selected = issueTypeId === undefined ? types[0] : types.find(t => t.id === issueTypeId);
+    requireInput(selected, "Select an issue type available in this project.");
+    const { statuses = [], ...issueType } = selected;
+    return { issueType, statuses, issueTypes: types.map(({ id, name }) => ({ id, name })) };
+  });
+  const typeId = numeric(issueTypeId) ? issueTypeId : selection.then(({ issueType }) => issueType.id);
+  const prefetched = issueTypeId === undefined && typeof defaultPolicyId === "string" &&
+    defaultPolicyId.startsWith(`${projectId}:`) && numeric(defaultPolicyId.slice(projectId.length + 1))
+    ? store.latest(defaultPolicyId).then(policy => ({ policy }), () => undefined) : undefined;
+  const [permissions, project, { issueType, statuses, issueTypes }, meta, saved] = await Promise.all([
+    access,
+    jira.importProject(projectId, { permissions: access }),
+    selection,
+    previous?.project.permissions.create ? readMeta(previous.policy.domain.issueType.id)
+      : Promise.all([access, typeId]).then(([permissions, type]) => permissions.browse && permissions.create ? readMeta(type) : undefined),
+    previous ? store.latest(previous.policy.id, previous.policy.revision)
+      : Promise.resolve(typeId).then(async type => {
+        const id = `${projectId}:${type}`;
+        const cached = id === defaultPolicyId ? await prefetched : undefined;
+        return cached ? cached.policy : store.latest(id);
+      }),
+  ]);
+  if (!permissions.browse) throw new JiraError("DENIED", "Browse Projects permission required.");
   const id = `${projectId}:${issueType.id}`;
-  const metaPromise = permissions.create
-    ? jira.createMeta(projectId, issueType.id).catch(error => {
-      if (!(error instanceof JiraError)) throw error;
-      notices.push(`Create metadata unavailable. ${error.message}`);
-      return undefined;
-    })
-    : Promise.resolve(undefined);
-  const [project, meta, saved] = await Promise.all([jira.importProject(projectId, { permissions }), metaPromise, store.latest(id, knownRevision)]);
   const domain: Domain = {
     project: { id: projectId, name: project.projectName, key: project.projectKey },
     issueType, issueTypes, statuses, priorities: [], includeEmptyPriority: false, complete: false,
