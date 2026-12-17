@@ -639,6 +639,53 @@ test("withdraws an outdated workbench result when the saved native filter differ
   await expect(page.getByText(/The saved Jira JQL matches your candidate/)).toBeVisible();
 });
 
+test("previews Billing with project priorities and adds only reviewed, unambiguous assignments", async ({ page }) => {
+  await page.route("**/packages/client/index.ts*", route => route.fulfill({
+    contentType: "application/javascript",
+    body: `
+      import * as preview from "./preview.ts";
+      export function load() { return { ...preview.load(), mode: "jira" }; }
+      export function scan(policy, queueId, jql) {
+        const overlap = jql.endsWith("labels = payments");
+        const base = { issueTypeId: "101", unknownBefore: [], unknownAfter: [], unknownTargets: [], violations: [] };
+        return { change: { queueId }, changes: [{ queueId }], diagnostics: [], rows: [
+          { ...base, key: "DEMO-1", id: "1", before: [queueId], after: overlap ? [queueId, "draft-urgent"] : ["draft-urgent"], outcome: "Still covered" },
+          { ...base, key: "DEMO-2", id: "2", before: [], after: [queueId], outcome: "Restored" },
+        ] };
+      }
+    `,
+  }));
+  await page.reload();
+  await page.getByRole("button", { name: "Run billing example" }).click();
+  const preview = page.getByRole("button", { name: "Try in DEMO" });
+  await preview.click();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await preview.click();
+  await page.getByRole("button", { name: "Continue" }).click();
+  const scan = page.getByRole("button", { name: "Scan issues" });
+  await scan.click();
+  await page.getByRole("button", { name: "Team overlaps 1" }).click();
+  await expect(page.getByRole("button", { name: "DEMO-2" })).toHaveCount(0);
+  const review = page.getByText("Review 2 proposed team assignments");
+  await expect(review).toHaveCount(0);
+  await page.getByRole("button", { name: "Workbench" }).click();
+  await page.getByRole("button", { name: "Run billing example" }).click();
+  await page.getByRole("button", { name: "Limit to five priorities" }).click();
+  await preview.click();
+  await page.getByRole("button", { name: "Continue" }).click();
+  const jql = page.getByLabel("Candidate JQL");
+  await expect(jql).toHaveValue(/priority IN \(1, 2\)/);
+  await scan.click();
+  await review.click();
+  await expect(page.getByText("Urgent · DEMO-1")).toBeVisible();
+  await page.getByRole("button", { name: "Add 2 expectations to draft" }).click();
+  await expect(review).toHaveCount(0);
+  await expect(jql).toHaveValue(/priority IN \(1, 2\)/);
+  await page.getByRole("button", { name: "Policy", exact: true }).click();
+  await expect(page.getByLabel("Target queue").first()).toHaveValue("draft-urgent");
+  await expect(page.getByLabel("Target queue").last()).toHaveValue("draft-billing");
+});
+
 test("scans without IDs, filters gaps, opens native evidence and clears stale results", async ({ page }) => {
   await page.route("**/packages/client/index.ts*", route => route.fulfill({
     contentType: "application/javascript",
@@ -1077,7 +1124,11 @@ test("removes stale Jira confirmation when the linked issue no longer represents
         if (ids.join() !== "10") throw new Error("Expected one issue");
         const fields = { projectId: "100", issueTypeId: "101", priorityId: "1", labels: reads++ % 2 ? ["VIP"] : [] };
         return { engineVersion, sourceFingerprint: policy.sourceFingerprint, policyFingerprint: fingerprint(policy),
-          issues: [{ id: "10", key: "DEMO-10", fields }], rows: [], status: "JIRA_CONFIRMED", diagnostics: [] };
+          issues: [{ id: "10", key: "DEMO-10", fields }], status: "JIRA_CONFIRMED", diagnostics: [],
+          rows: [{ name: "Scope", jql: policy.scope }, ...policy.queues.map(queue => ({ ...queue, queue }))].map(row => {
+            const match = !row.queue || row.role === "fallback" || (row.id === "draft-priority" && fields.labels.length > 0);
+            return { ...row, errors: [], cells: [{ issueId: "10", local: match, jira: match, reasons: [] }] };
+          }) };
       }
     `,
   }));
@@ -1089,10 +1140,13 @@ test("removes stale Jira confirmation when the linked issue no longer represents
   await page.getByLabel("Jira issue IDs").fill("demo-10, 10");
   const run = page.getByRole("button", { name: "Run Jira checks" });
   await run.click();
-  await expect(page.getByText(/DEMO-10 confirms/)).toBeVisible();
+  await expect(page.getByText("DEMO-10 confirms the failure in this case.")).toBeVisible();
+  await expect(page.getByText("Model and Jira agree")).toBeVisible();
+  await expect(page.getByText("No team queue · DEMO-10")).toBeVisible();
   const workbench = page.getByRole("button", { name: "Workbench" });
   await workbench.click();
   await expect(page.getByText("Linked issue ID · 10")).toBeVisible();
+  await expect(page.getByText("Failure confirmed")).toBeVisible();
   await expect(page.getByText("1 of 8 cases verified")).toBeVisible();
   await verify.click();
   await page.getByRole("button", { name: "Use linked issue 10" }).click();

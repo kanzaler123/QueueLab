@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { maxJqlLength, type Policy, type Witness } from "../../../packages/contracts";
+import { projectScope } from "../../../packages/contracts/template";
 import { compare, representsCase } from "../../../packages/engine";
 import { Badge, Notice } from "./ui";
 
@@ -25,6 +26,12 @@ const samples = [
   { name: "Checkout down", labels: ["payments", "urgent"] },
   { name: "Receipt missing", labels: [] },
 ];
+function guardedRule(domain: Policy["domain"]) {
+  const ids = domain.priorities.map(p => p.id).join(", ");
+  return `((priority IN (${ids}) AND (labels IS EMPTY OR labels NOT IN (urgent))) ` +
+    `OR ((priority NOT IN (${ids}) OR priority IS EMPTY) AND labels = billing))`;
+}
+
 const rules = [
   { name: "Switch to payments", condition: "labels = payments",
     title: "Billing still shows two requests. Neither was there before.",
@@ -38,8 +45,7 @@ const rules = [
   { name: "All non-urgent", condition: "(labels IS EMPTY OR labels NOT IN (urgent))",
     title: "The refund reaches Billing, but the change goes too far",
     detail: "Billing takes every non-urgent request. That also changes what the team sees for requests with a missing or unlisted priority." },
-  { name: "Limit to five priorities", condition: "((priority IN (1, 2, 3, 4, 5) AND (labels IS EMPTY OR labels NOT IN (urgent))) " +
-      "OR ((priority NOT IN (1, 2, 3, 4, 5) OR priority IS EMPTY) AND labels = billing))",
+  { name: "Limit to five priorities", condition: guardedRule(policy.domain),
     title: "Each request reaches one team in this example",
     detail: "For the five priorities we chose, Urgent sees urgent requests and Billing sees the rest. Other priorities keep the old rule." },
 ].map(rule => ({ ...rule, ...evaluate(scope + " AND " + rule.condition) }));
@@ -62,8 +68,9 @@ function teams(item: Witness) {
 
 export type BillingDraft = { step: number; jql?: string; previous?: BillingDraft };
 
-export default function BillingExample({ draft, change, editing, show }: {
+export default function BillingExample({ draft, change, editing, show, project, preview }: {
   draft: BillingDraft; change: (draft: BillingDraft) => void; editing: boolean;
+  project?: Policy; preview: (next: Policy, jql: string) => void;
   show: (page: "Billing draft" | "Billing example" | "Compare" | "Workbench") => void;
 }) {
   const [checked, setChecked] = useState<ReturnType<typeof evaluate>>();
@@ -165,6 +172,15 @@ export default function BillingExample({ draft, change, editing, show }: {
             ? <button className="primary" onClick={() => edit({ step: step + 1 })}>Try next fix</button>
             : <button onClick={() => edit({ step: 0 })}>Start over</button>}
           <button className={selected.safe ? "primary" : ""} onClick={() => show("Billing draft")}>Edit & compare</button>
+          {project && <button disabled={step === rules.length - 1 && !project.domain.priorities.length} onClick={() => {
+            const targetScope = projectScope(project.domain) + " AND resolution IS EMPTY";
+            const condition = step === rules.length - 1 ? guardedRule(project.domain) : selected.condition;
+            preview({
+              ...project, name: "Billing and Urgent", scope: targetScope, coverage: true, requireFallback: true,
+              queues: policy.queues.map(q => ({ ...q, id: "draft-" + q.id, jql: q.jql.replace(scope, targetScope) })),
+              exclusive: [["draft-billing", "draft-urgent"]], targets: [], regressions: [],
+            }, targetScope + " AND " + condition);
+          }}>Try in {project.domain.project.key}</button>}
         </div>
       </div>
       <Notice tone={selected.safe ? "success" : "warning"}>

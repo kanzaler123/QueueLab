@@ -107,10 +107,8 @@ function Changes({ domain, result, queueName, children }: {
       {failure && <p><strong>{newFailures.length ? "New problem" : "Still failing"}</strong> · {label(failure.fields)} · {failure.fallbackOnly && failure.violations.some(v => v.kind === "coverage")
         ? "Only the backup list sees this request. Include it in a team’s filter."
         : failure.violations.map(v => v.message).join(" ")}</p>}
-      {[...after.model.unsupported, ...result.diagnostics].map((d, i) => <Notice key={i} tone="warning">
-        {d === "No real regression issues selected. Membership has not been verified."
-          ? "No Jira issues selected. Verify real requests before using this change." : d}
-      </Notice>)}
+      {[...after.model.unsupported, ...result.diagnostics].map((d, i) =>
+        d !== "No real regression issues selected. Membership has not been verified." && <Notice key={i} tone="warning">{d}</Notice>)}
       {[...result.parseErrors, ...result.expectationFailures].map((d, i) => <Notice key={i} tone="danger">{d}</Notice>)}
       {outsideTotal > 0 && <Notice tone="danger">This filter changes {count(outsideTotal, "model case")} outside the selected scope or field values. Expand Changed outside scope to review them.</Notice>}
       {children}
@@ -162,6 +160,7 @@ function ImpactResults({ report, policy, start, remember, review, setReview }: {
   };
   const [filter, setFilter] = useState("All");
   const business = policy.queues.filter(q => report.options?.business?.includes(q.id) ?? (q.role === "business"));
+  const proposedTeams = (row: ImpactRow) => business.filter(q => row.after.includes(q.id));
   const fallback = policy.queues.filter(q => q.role === "fallback" && !business.includes(q));
   const types = [policy.domain.issueType, ...(policy.domain.issueTypes?.filter(t => report.options?.types?.includes(t.id)) ?? [])];
   const added = (r: ImpactRow, id: string) => r.after.includes(id) && !r.before.includes(id) && !r.unknownBefore.includes(id);
@@ -172,6 +171,7 @@ function ImpactResults({ report, policy, start, remember, review, setReview }: {
     ["Rule violations", r => !!r.violations.length],
     ["Restored", r => r.outcome === "Restored"],
     ["Existing gaps", r => r.outcome === "Existing gap"],
+    ["Team overlaps", r => proposedTeams(r).length > 1],
     ["Allowed absence", r => r.outcome === "Allowed absence"],
     ["Still covered", r => r.outcome === "Still covered"],
     ["Unknown", r => r.outcome === "Unknown" || !!r.unknownBefore.length || !!r.unknownAfter.length || !!r.unknownTargets.length],
@@ -184,6 +184,12 @@ function ImpactResults({ report, policy, start, remember, review, setReview }: {
   const groups = Object.fromEntries(filters.map(([name, test]) => [name, rows.filter(test)]));
   const selected = groups[filter];
   const joined = groups["Added to selected queue"], left = groups["Removed from selected queue"];
+  const canAddTeams = rows.length > 1 && rows.length + policy.regressions.length <= 100 &&
+    !report.failedTypes && !groups.Unknown.length && !groups["Rule violations"].length &&
+    report.changes.length === 1 && joined.length + left.length > 0 && !report.options?.business &&
+    !report.options?.types?.length && !report.options?.allowAbsence && !report.options?.scope &&
+    rows.every(row => row.issueTypeId === policy.domain.issueType.id && proposedTeams(row).length === 1 &&
+      (row.outcome === "Still covered" || row.outcome === "Restored") && !policy.regressions.some(r => r.issueId === row.id));
   const names = (ids: string[]) => policy.queues.filter(q => ids.includes(q.id))
     .map(q => q.name + (q.kind === "draft" ? " (draft)" : "")).join(", ");
   const membership = (ids: string[], unknown: string[]) => <>
@@ -200,7 +206,9 @@ function ImpactResults({ report, policy, start, remember, review, setReview }: {
     {!!rows.length && <div className="row between wrap case-fields">
       <div>
         <strong>{names([change.queueId])} · {rows.filter(r => r.before.includes(change.queueId)).length} → {rows.filter(r => r.after.includes(change.queueId)).length} confirmed matches</strong>
-        <p>{left.length} left · {joined.length} entered · {count(groups["New gaps"].length, "new gap")}</p>
+        <p>{left.length} left · {joined.length} entered · {count(groups["New gaps"].length, "new gap")}
+          {!!groups["Existing gaps"].length && <> · {count(groups["Existing gaps"].length, "existing gap")}</>}
+          {!!groups["Team overlaps"].length && <> · {count(groups["Team overlaps"].length, "team overlap")}</>}</p>
       </div>
       <CopyButton label="scan summary" text="Copy scan summary" value={[
         `## ${policy.domain.project.key} · Jira preview · ${report.observedUntil}`,
@@ -209,6 +217,8 @@ function ImpactResults({ report, policy, start, remember, review, setReview }: {
         `Left ${names([change.queueId])} · ${left.map(r => r.key).join(", ") || "None confirmed"}`,
         `Entered ${names([change.queueId])} · ${joined.map(r => r.key).join(", ") || "None confirmed"}`,
         `New gaps · ${groups["New gaps"].map(r => r.key).join(", ") || "None confirmed"}`,
+        `Existing gaps · ${groups["Existing gaps"].map(r => r.key).join(", ") || "None confirmed"}`,
+        `Team overlaps · ${groups["Team overlaps"].map(r => r.key).join(", ") || "None confirmed"}`,
         "JQL preview only. Recheck the Jira queues before applying changes.",
       ].join("\n\n")} />
     </div>}
@@ -269,6 +279,17 @@ function ImpactResults({ report, policy, start, remember, review, setReview }: {
         status + " " + review.rows.filter(r => r.outcome === status).length).join(" · ")}</p>}
     </div>}
     {!!rows.length && <>
+      {canAddTeams && <details className="change-row">
+        <summary>Review {rows.length} proposed team assignments</summary>
+        <p>Check that each issue belongs in the team queue shown. Adding these expectations changes only your draft.</p>
+        {business.map(q => {
+          const issues = rows.filter(row => row.after.includes(q.id));
+          return !!issues.length && <p key={q.id}><strong>{q.name}</strong> · {issues.map(r => r.key).join(", ")}</p>;
+        })}
+        <button onClick={() => remember(rows.map(row => ({
+          issueId: row.id, queueId: proposedTeams(row)[0].id, expected: true,
+        })))}>Add {rows.length} expectations to draft</button>
+      </details>}
       <div className="segmented wrap" role="group" aria-label="Filter scan results">
         {Object.entries(groups).filter(([name, items]) => items.length || ["New gaps", "Rule violations", "Restored", "Unknown"].includes(name)).map(([name, items]) =>
           <button key={name} disabled={!items.length} aria-pressed={filter === name} onClick={() => setFilter(name)}>
@@ -283,10 +304,10 @@ function ImpactResults({ report, policy, start, remember, review, setReview }: {
               ? <Badge>Expectation added</Badge>
               : <>
                 {(added(row, change.queueId) || removed(row, change.queueId)) &&
-                  <button onClick={() => remember({ issueId: row.id, queueId: change.queueId, expected: row.before.includes(change.queueId) }, row.key)}>
+                  <button onClick={() => remember([{ issueId: row.id, queueId: change.queueId, expected: row.before.includes(change.queueId) }], row.key)}>
                     Keep current membership
                   </button>}
-                <button onClick={() => remember({ issueId: row.id, queueId: change.queueId, expected: row.after.includes(change.queueId) }, row.key)}>
+                <button onClick={() => remember([{ issueId: row.id, queueId: change.queueId, expected: row.after.includes(change.queueId) }], row.key)}>
                   Remember proposed membership
                 </button>
               </>)}
@@ -295,7 +316,7 @@ function ImpactResults({ report, policy, start, remember, review, setReview }: {
           {row.before.includes(change.queueId) && !row.after.includes(change.queueId) && !row.unknownAfter.includes(change.queueId) && <Badge>Removed from selected queue</Badge>}
           {row.after.includes(change.queueId) && !row.before.includes(change.queueId) && !row.unknownBefore.includes(change.queueId) && <Badge>Added to selected queue</Badge>}
           {["New gap", "Existing gap", "Allowed absence"].includes(row.outcome) && fallback.some(q => row.after.includes(q.id)) && <Badge>Backup only</Badge>}
-          {business.filter(q => row.after.includes(q.id)).length > 1 && <Badge>Team overlap</Badge>}
+          {proposedTeams(row).length > 1 && <Badge>Team overlap</Badge>}
         </div>
         <div className="field-grid">
           <div><h3>Before</h3>{membership(row.before, row.unknownBefore)}</div>
@@ -343,7 +364,7 @@ type Props = {
   start: StartTask;
   stage: (id: string, jql: string) => void;
   recheck: (id: string, jql: string) => void;
-  remember: (expectation: Policy["regressions"][number], key: string) => void;
+  remember: (expectations: Policy["regressions"], key?: string) => void;
 };
 
 export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, scope, synthetic, item, start, stage, recheck, remember }: Props) {
@@ -389,7 +410,8 @@ export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, s
   const actionable = result?.safe && result.after.model.complete && result.after.model.status === "PASS_MODEL" &&
     !result.parseErrors.length && !result.expectationFailures.length && (result.outsideScopeCount ?? result.outsideScope.length) === 0 &&
     result.jiraStatus !== "JIRA_DISAGREES" && result.jiraStatus !== "PENDING_INDEX";
-  const needsIssues = !synthetic && !actionable && result?.jiraStatus === "NOT_CHECKED" && !result.parseErrors.length;
+  const needsIssues = !synthetic && !actionable && result?.jiraStatus === "NOT_CHECKED" && !result.parseErrors.length &&
+    result.after.model.complete && result.after.model.status === "PASS_MODEL" && !(result.outsideScopeCount ?? result.outsideScope.length);
 
   return (
     <div className="stack">
@@ -461,7 +483,9 @@ export function Candidate({ policy, draft, setDraft, editBilling, setupQueues, s
           <h2>Review & recheck · {queue.name} change only</h2>
           {!actionable && !needsIssues && <Notice tone="warning">Resolve the failures or incomplete checks before using this change.</Notice>}
           {needsIssues &&
-            <div className="row wrap"><p className="grow">Scan visible issues, choose which should stay in or out of the queue, then compare again.</p>
+            <div className="row wrap"><p className="grow">{scan
+              ? "A scan shows which filters match. Confirm where the issues should go, then compare again."
+              : "Scan visible issues, add your expected queue assignments, then compare again."}</p>
               <button className="primary" onClick={() => document.getElementById(scan ? "scan-summary" : "scan-settings")?.scrollIntoView()}>
                 {scan ? "Review scan" : "Go to Jira scan"}
               </button>

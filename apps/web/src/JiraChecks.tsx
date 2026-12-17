@@ -12,6 +12,7 @@ type Props = {
   start: StartTask;
   selected?: Witness;
   backToCase: () => void;
+  reviewQueues: () => void;
   setFixtures: (records: Fixture[]) => void;
   rechecked: (ids: string[], report: OracleReport | undefined, labels: string[]) => string | undefined;
   draft: (id: string, issue: QueueLookup["issue"]) => void;
@@ -191,7 +192,7 @@ export function IssueLookup({ issueKey, start, draft, domain }: {
   </>;
 }
 
-export function JiraChecks({ policy, workspace, start, selected, backToCase, setFixtures, rechecked, draft }: Props) {
+export function JiraChecks({ policy, workspace, start, selected, backToCase, reviewQueues, setFixtures, rechecked, draft }: Props) {
   const { domain } = policy;
   const [ids, setIds] = useState("");
   const [matches, setMatches] = useState<Awaited<ReturnType<typeof client.findCaseIssues>>>();
@@ -397,13 +398,14 @@ export function JiraChecks({ policy, workspace, start, selected, backToCase, set
         </div>
       </section>
       {report && <div id="jira-result" className="stack">
-        {selected && <Notice tone={caseId ? "success" : "warning"}>
+        {selected && <Notice tone={!caseId ? "warning" : selected.violations.length ? "danger" : "success"}>
           <div className="row between wrap">
-            <p>{caseId ? `${caseId} confirms this model case.` : "The selected model case was not confirmed by these issues."}</p>
+            <p>{!caseId ? "The selected model case was not confirmed by these issues."
+              : selected.violations.length ? `${caseId} confirms the failure in this case.` : `${caseId} confirms this model case.`}</p>
             <button onClick={backToCase}>Back to case</button>
           </div>
         </Notice>}
-        <OracleMatrix report={report} domain={domain} exportReport={() => runOracle(true)} />
+        <OracleMatrix report={report} policy={policy} reviewQueues={reviewQueues} exportReport={() => runOracle(true)} />
       </div>}
       <details className="panel test-setup" onToggle={event => {
         if (!event.currentTarget.open) { setPreview(undefined); setProjectKey(""); }

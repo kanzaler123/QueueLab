@@ -1,17 +1,19 @@
 import { useMemo, useState } from "react";
 import { Check, CircleHelp, Download, Minus, X } from "lucide-react";
-import type { Domain, OracleReport, Truth } from "../../../packages/contracts";
+import type { OracleReport, Policy, Truth } from "../../../packages/contracts";
 import { Badge, JiraBadge, Notice, count, labelName, priorityName, queueRoles, workflowName } from "./ui";
 
 function answer(value: Truth) {
   return value === true ? "Match" : value === false ? "No match" : "Unknown";
 }
 
-export function OracleMatrix({ report, domain, exportReport }: {
+export function OracleMatrix({ report, policy, reviewQueues, exportReport }: {
   report: OracleReport;
-  domain: Domain;
+  policy: Policy;
+  reviewQueues: () => void;
   exportReport: () => void;
 }) {
+  const { domain } = policy;
   const { groups, affected } = useMemo(() => {
     const queues = report.rows.filter(line => line.queue);
     const all = [...queues, ...report.rows.filter(line => !line.queue)];
@@ -37,13 +39,36 @@ export function OracleMatrix({ report, domain, exportReport }: {
   const row = rows[safeRow];
   const issue = issues[safeColumn];
   const cell = issue ? cellMaps[safeRow]?.get(issue.id) : undefined;
+  const teams = groups.Queues.filter(line => line.queue?.role === "business");
+  const scope = report.rows.find(line => !line.queue && line.name === "Scope");
+  const inScope = report.status === "JIRA_CONFIRMED" && scope
+    ? report.issues.filter(item => scope.cells.some(c => c.issueId === item.id && c.jira === true)) : [];
+  const matches = (id: string, queueId: string) => groups.Queues.find(line => line.queue?.id === queueId)
+    ?.cells.find(c => c.issueId === id)?.jira;
+  const gaps = policy.coverage && teams.length ? inScope.filter(item => teams.every(line => matches(item.id, line.queue!.id) === false)) : [];
+  const overlaps = inScope.filter(item => policy.exclusive.some(group =>
+    group.filter(id => matches(item.id, id) === true).length > 1));
+  const observerOnly = report.status === "NOT_CHECKED" && !report.differences && report.unknown > 0 &&
+    groups["Needs review"].length > 0 && groups["Needs review"].every(line => line.queue?.role === "observer" &&
+      !line.errors.length && line.cells.every(c => c.jira !== "unknown"));
 
   return (
     <section className="panel stack">
       <div className="row between wrap">
         <h2>Local vs. Jira</h2>
-        <JiraBadge status={report.status} />
+        {report.status === "JIRA_CONFIRMED" ? <Badge tone="info">Model and Jira agree</Badge> : <JiraBadge status={report.status} />}
       </div>
+      {(!!gaps.length || !!overlaps.length) && <Notice tone="danger">
+        {!!gaps.length && <p><strong>No team queue</strong> · {gaps.map(i => i.key).join(", ")}</p>}
+        {!!overlaps.length && <p><strong>Multiple exclusive queues</strong> · {overlaps.map(i => i.key).join(", ")}</p>}
+        <p>These issues break the current rules even though Jira and the model agree on which filters match.</p>
+      </Notice>}
+      {(observerOnly || (policy.coverage && !teams.length)) && <Notice tone="warning">
+        {observerOnly && <p>All {report.unknown} unknown results come from observe-only filters · {groups["Needs review"].map(r => r.name).join(", ")}.
+          Jira returned a result, but the model could not evaluate these filters. Exclude them only if they are outside your check.</p>}
+        {policy.coverage && !teams.length && <p>Choose at least one team queue to check for missed requests.</p>}
+        <button onClick={reviewQueues}>Review queue selection</button>
+      </Notice>}
       <p>{count(report.issues.length, "issue")} · {count(report.rows.length, "query", "queries")} · <strong>{count(report.differences, "difference")}</strong> · {report.unknown} unknown</p>
       <details><summary>How these checks work</summary>
         <p>Queue rows compare your filters with Jira JQL. Probes check individual conditions. Select a cell to inspect the query and its result.</p>

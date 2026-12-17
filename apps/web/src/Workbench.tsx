@@ -76,7 +76,7 @@ function Summary({ run, synthetic, noIssues }: Pick<Props, "run" | "synthetic"> 
         <span className="muted">Jira verification</span>
         {!noIssues && <div>{synthetic ? <Badge>Not run</Badge> : <JiraBadge status={run.jiraStatus} />}</div>}
         {noIssues && !verified && <Badge>No issues selected</Badge>}
-        {!!verified && <Badge tone="success">{verified} of {states.length} cases verified</Badge>}
+        {!!verified && <Badge tone="info">{verified} of {states.length} cases verified</Badge>}
       </div>
     </section>
   );
@@ -234,7 +234,9 @@ function Matrix(props: Props) {
           <button className="icon" aria-label="Next failure" disabled={index === failures.length - 1}
             onClick={() => focusCase(failures[index + 1])}><ChevronRight /></button>
         </div> : <h2>Case details</h2>}
-        {selected.jiraStatus === "NOT_CHECKED" ? <Badge>Model only</Badge> : <JiraBadge status={selected.jiraStatus} />}
+        {selected.jiraStatus === "NOT_CHECKED" ? <Badge>Model only</Badge>
+          : selected.jiraStatus === "JIRA_CONFIRMED" && selected.violations.length ? <Badge tone="danger">Failure confirmed</Badge>
+          : <JiraBadge status={selected.jiraStatus} />}
       </div>
       <CaseDetail {...props} selected={selected} />
       <button className="subtle back-to-matrix" onClick={() => document.getElementById("case-matrix")?.scrollIntoView()}>

@@ -338,7 +338,17 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
             : <div className="row wrap">{error}<button onClick={() => setError("")}>Dismiss</button></div>}</Notice>}
           {message && page !== "Policy" && <Notice tone="info">{message}</Notice>}
           {workspace && (page === "Billing example" || page === "Billing draft") ? <Suspense fallback={<p>Checking billing rules…</p>}>
-            <BillingExample draft={billing} change={setBilling} editing={page === "Billing draft"} show={show} />
+            <BillingExample draft={billing} change={setBilling} editing={page === "Billing draft"} show={show}
+              project={synthetic ? undefined : policy} preview={(next, jql) => setConfirmation({
+                title: `Try Billing in ${next.domain.project.key}?`,
+                text: `Use three draft queues for unresolved ${next.domain.issueType.name} issues with this project's priorities. This replaces unsaved edits and the comparison. Your saved policy and Jira queues stay unchanged.`,
+                proceed: () => {
+                  change(next);
+                  setCandidate({ policy: next, queueId: "draft-billing", jql });
+                  show("Compare");
+                  setMessage("Select Scan issues to see who would move, then compare the rule against the model.");
+                },
+              })} />
           </Suspense> : workspace && policy ? <>
             <div className="row between wrap heading">
               <div>
@@ -442,8 +452,14 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
             {page === "Compare" && !!policy.queues.length && <Candidate policy={policy} synthetic={synthetic} item={caseItem} start={start}
               editBilling={() => show("Billing draft")} setupQueues={setupQueues}
               draft={candidate} setDraft={setCandidate} scope={workspace.draftScope ?? "local"}
-              remember={(expectation, key) => {
-                change({ ...policy, regressions: [...policy.regressions, expectation] });
+              remember={(expectations, key) => {
+                change({ ...policy, regressions: [...policy.regressions, ...expectations] });
+                if (!key) {
+                  show("Compare");
+                  setMessage(`Added ${expectations.length} expectations to your draft. Compare candidate again to verify them in Jira.`);
+                  return;
+                }
+                const [expectation] = expectations;
                 show("Policy");
                 const queue = policy.queues.find(q => q.id === expectation.queueId);
                 setMessage(`${key} (ID ${expectation.issueId}) must ${expectation.expected ? "enter" : "stay out of"} ${queue?.name}. Review this expectation before saving.`);
@@ -456,6 +472,7 @@ export function App({ initialLoad }: { initialLoad: ReturnType<typeof client.loa
             : <button className="primary" onClick={() => load()}>Retry connection</button>)}
           {workspace && policy && visited["Jira checks"] && <Activity mode={page === "Jira checks" ? "visible" : "hidden"}>
             <JiraChecks key={policyKey + (caseItem ? fingerprint(caseItem.fields) : "")} policy={policy} workspace={workspace} start={start} selected={caseItem}
+              reviewQueues={quickSetup ? () => show("Workbench") : setupQueues}
               backToCase={() => {
                 show("Workbench");
                 requestAnimationFrame(() => document.getElementById("case-details")?.scrollIntoView({ block: "nearest" }));
